@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from database.connection import query
 from services.regions import regions
-from services import weather, air, climate, news
+from services import weather, air, climate, news, cloud_mode
 
 
 # ==============================================
@@ -70,6 +70,10 @@ def home():
 
 @app.get("/api/health")
 def health():
+    if cloud_mode.enabled():
+        import os
+        return ok(message='DB 없이 실행 중', openweather=bool(os.getenv('OPENWEATHER_API_KEY')),
+                  openai=bool(os.getenv('OPENAI_API_KEY')))
     try:
         query("SELECT 1")
         return ok(message="MySQL 연결 정상")
@@ -108,6 +112,8 @@ def get_observations():
 
 @app.post("/api/weather/collect")
 async def collect():
+    if cloud_mode.enabled():
+        raise HTTPException(status_code=403, detail='이 배포 화면에서는 사용하지 않는 기능입니다.')
     try:
         result = await weather.collect()
         return ok(result, **result)
@@ -125,6 +131,8 @@ async def collect():
 
 @app.post("/api/weather/analyze")
 def analyze():
+    if cloud_mode.enabled():
+        return ok({'analyzedCount': len(weather.observations()), 'savedEventCount': len(weather.events())})
     return ok(weather.analyze())
 
 
@@ -191,6 +199,8 @@ class NewsInput(BaseModel):
 
 @app.post("/api/weather-news")
 def create_news(item: NewsInput):
+    if cloud_mode.enabled():
+        raise HTTPException(status_code=403, detail='이 배포 화면에서는 사용하지 않는 기능입니다.')
     try:
         return ok(
             news.create(**item.model_dump())
@@ -210,6 +220,8 @@ def create_news(item: NewsInput):
 
 @app.post("/api/weather-news/generate")
 def generate_news():
+    if cloud_mode.enabled():
+        raise HTTPException(status_code=403, detail='이 배포 화면에서는 사용하지 않는 기능입니다.')
     try:
         return ok(news.generate())
 
@@ -231,20 +243,23 @@ def generate_news():
 def generate_region_news(region_id: int):
 
     # 요청한 지역이 실제로 존재하는지 확인
-    region_rows = query(
-        """
-        SELECT region_id, region_name
-        FROM region
-        WHERE region_id = %s
-        """,
-        (region_id,)
-    )
+    region_rows = [r for r in regions() if r['region_id'] == region_id]
 
     if not region_rows:
         raise HTTPException(
             status_code=404,
             detail="해당 지역을 찾을 수 없습니다."
         )
+
+    if cloud_mode.enabled():
+        observation = next((o for o in weather.observations() if o['region_id'] == region_id), None)
+        if not observation:
+            raise HTTPException(status_code=502, detail='이 지역의 날씨를 가져오지 못했습니다. 잠시 후 다시 시도하세요.')
+        try:
+            article = cloud_mode.generate_observation(observation)
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return ok([article], already_exists=article['already_exists'], region_id=region_id)
 
     try:
         result = news.generate(region_ids={region_id})

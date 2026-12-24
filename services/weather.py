@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import httpx
 from database.connection import db, query
 from services.regions import regions, COORDS
+from services import cloud_mode
 
 # 공급자의 날씨 코드를 화면용 한국어로 바꿉니다. 알 수 없는 코드는 정보 없음입니다.
 def status(code):
@@ -18,6 +19,7 @@ def status(code):
 # 지역마다 관측 시각이 가장 큰(가장 최근인) 행을 선택하고 날씨 이름을 붙입니다.
 # observed_at은 수집 코드에서 UTC 문자열로 저장하므로 한국 시각과 구분해야 합니다.
 def observations():
+    if cloud_mode.enabled():return cloud_mode.observations()
     rows=query("""SELECT o.observation_id,r.region_id,r.region_name,r.city_code,o.temperature,o.humidity,o.wind_speed,o.precipitation,o.weather_code,o.observed_at FROM weather_observation o JOIN region r ON r.region_id=o.region_id JOIN (SELECT region_id,MAX(observed_at) t FROM weather_observation GROUP BY region_id) x ON x.region_id=o.region_id AND x.t=o.observed_at ORDER BY r.region_id""")
     for r in rows:r['weather_status']=status(r['weather_code'])
     return rows
@@ -78,6 +80,7 @@ def analyze():
 
 # 최근 생성된 이벤트 최대 50건입니다. 현재 유효한 공식 특보 목록이 아닙니다.
 def events():
+    if cloud_mode.enabled():return cloud_mode.events()
     return query("""SELECT e.event_id,e.region_id,r.region_name,e.event_type,e.severity_level,e.description,e.created_at FROM weather_event e JOIN region r ON r.region_id=e.region_id ORDER BY e.created_at DESC LIMIT 50""")
 
 

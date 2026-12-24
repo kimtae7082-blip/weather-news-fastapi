@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import httpx
 from database.connection import db
+from services import cloud_mode
 
 
 def configuration():
@@ -84,7 +85,20 @@ def request_article(facts, key, model):
     return title, body
 
 
+def article_content(facts, body, model):
+    generated = datetime.now(timezone.utc).isoformat()
+    return (f'[AI 생성 초안 · 사람 검수 필요]\n{body}\n\n'
+        f"관측 시각(UTC): {facts['observed_at_utc']}\n"
+        f"기온 {facts['temperature']}℃, 습도 {facts['humidity']}%, "
+        f"풍속 {facts['wind_speed']}km/h, 최근 1시간 비·눈 합계 {facts['precipitation']}mm.\n"
+        f'출처: OpenWeather https://openweathermap.org/ · 풍속 단위 변환.\n'
+        f'생성 도구: OpenAI / 모델: {model} / 생성 시각(UTC): {generated}\n'
+        f'공식 기상특보·예보가 아닙니다.')
+
+
 def generate_observation(observation):
+    if cloud_mode.enabled():
+        return cloud_mode.generate_observation(observation)
     key, model = configuration()
     facts = facts_for(observation)
     fingerprint = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()

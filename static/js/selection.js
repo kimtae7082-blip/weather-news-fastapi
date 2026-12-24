@@ -18,6 +18,8 @@ const state = {
 
   news: [],
 
+  created: [],
+
   air: [],
 
   view: "home",
@@ -266,6 +268,14 @@ async function apiRequest(path, options = {}) {
 
 
 
+  // 생성한 기사를 기억해 새로고침 직후에도 목록에 표시
+  if (path.startsWith("/weather-news/generate/") && Array.isArray(result.data)) {
+    const made = result.data.filter(a => a.created_at);
+    state.created = made.concat(
+      state.created.filter(a => !made.some(b => String(b.id) === String(a.id)))
+    );
+  }
+
   return result.data !== undefined ? result.data : result;
 
 }
@@ -379,6 +389,11 @@ async function refreshData() {
     });
 
 
+
+    // 이 화면에서 방금 생성한 기사가 목록에 없으면 함께 표시
+    state.news = state.created
+      .filter(a => !state.news.some(n => String(n.id) === String(a.id)))
+      .concat(state.news);
 
     // 기존 화면 전체 갱신
 renderAll();

@@ -1,9 +1,11 @@
 # 수동 등록은 문장 틀, 자동 생성은 OpenAI 기사 초안을 사용합니다.
 from database.connection import db,query
 from services.weather import observations,status
+from services import cloud_mode
 
 # 최신 생성 순으로 최대 30건을 읽고 지역 이름을 연결합니다.
 def list_news():
+    if cloud_mode.enabled():return cloud_mode.list_news()
     return query("""SELECT n.id,r.region_name AS region,n.temp,n.weather_status,n.warning_type,n.news_title,n.news_content,n.created_at FROM weather_news n JOIN region r ON r.region_id=n.region_id ORDER BY n.created_at DESC LIMIT 30""")
 
 # 지역 이름 또는 city_code를 허용합니다. 없는 지역은 저장 전에 거절합니다.
