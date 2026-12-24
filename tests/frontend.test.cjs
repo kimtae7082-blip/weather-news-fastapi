@@ -11,7 +11,7 @@ function setup(fetch) {
       return elements.get(id);
     } }, window: {}, fetch, console
   });
-  vm.runInContext(fs.readFileSync('public/js/main.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('static/js/main.js', 'utf8'), context);
   return { context, elements };
 }
 test('API의 HTTP 오류를 표시할 수 있도록 예외로 전달한다', async () => {

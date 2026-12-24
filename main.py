@@ -25,7 +25,7 @@ app = FastAPI(
     version="1.0.1"
 )
 
-PUBLIC = Path(__file__).resolve().parent / "public"
+PUBLIC = Path(__file__).resolve().parent / "static"
 
 app.mount(
     "/css",
