@@ -7,7 +7,6 @@
   <meta name="description" content="전국 17개 시·도의 날씨와 AI 날씨 뉴스를 한눈에 보는 대시보드">
   <title>Korea Weather News | 전국 날씨 뉴스</title>
   <link rel="icon" href="/images/sun.webp">
-  <link rel="preload" as="image" href="/images/scene.webp">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="/css/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" defer></script>
@@ -105,22 +104,26 @@
         </section>
 
         <section class="stage" id="stage" data-sky="partly" aria-label="날씨 미니어처">
+          <div class="stars" aria-hidden="true"></div>
+          <div class="sky sky-sun"><img src="/images/sun-rays.webp" alt=""><img src="/images/sun-core.webp" alt=""></div>
+          <img class="sky sky-moon" src="/images/moon.webp" alt="">
           <div class="world">
-            <img class="scene" src="/images/scene.webp" width="1304" height="1059" alt="타워가 있는 언덕, 도시, 강, 기상 관측 시설이 있는 3D 미니어처">
+            <img id="sceneBack" class="scene" width="1304" height="1059" alt="">
             <svg class="river" viewBox="0 0 100 81.2" aria-hidden="true"><path d="M27.09 61.71L28.03 60.8L29.05 59.94L30.16 59.12L31.35 58.35L32.64 57.63L34.03 56.97L35.5 56.35L37.07 55.78L38.71 55.26L40.43 54.77L42.21 54.32"/><path d="M58.93 50.65L60.62 50.15L62.23 49.61L63.75 49.02L65.19 48.38L66.53 47.69"/><path d="M70.4 46.96L71.63 46.21L72.77 45.41L73.85 44.58L74.85 43.7L75.8 42.8L76.71 41.88L77.59 40.93L78.45 39.98L79.31 39.03"/><path d="M29.07 62.79L30.01 61.88L31.03 61.01L32.14 60.2L33.33 59.43L34.62 58.71L36.01 58.05L37.48 57.43L39.05 56.86L40.69 56.34L42.41 55.85L44.19 55.4"/><path d="M60.91 51.73L62.6 51.23L64.21 50.69L65.73 50.1L67.17 49.46L68.51 48.77"/><path d="M72.38 48.04L73.61 47.29L74.76 46.49L75.83 45.65L76.83 44.78L77.78 43.88L78.69 42.95L79.57 42.01L80.43 41.06L81.29 40.11"/><path d="M30.95 63.81L31.89 62.9L32.91 62.04L34.01 61.22L35.21 60.45L36.5 59.73L37.89 59.07L39.36 58.45L40.92 57.88L42.57 57.36L44.29 56.87L46.07 56.42"/><path d="M74.26 49.06L75.49 48.31L76.63 47.51L77.7 46.68L78.71 45.8L79.66 44.9L80.57 43.98L81.44 43.03L82.31 42.08L83.17 41.13"/></svg>
             <div id="cars" aria-hidden="true"></div>
-            <img class="scene-front" src="/images/scene-front.webp" width="1304" height="1059" alt="">
+            <img id="sceneFront" class="scene-front" width="1304" height="1059" alt="">
+            <img id="sceneLights" class="scene-lights" width="1304" height="1059" alt="">
             <div id="turbines" aria-hidden="true"></div>
-            <i class="beacon"></i><i class="ping"></i>
+            <i class="beacon"></i><i class="ping"></i><div id="smoke" aria-hidden="true"></div>
           </div>
           <div class="birds" aria-hidden="true"><svg viewBox="0 0 40 16"><path d="M2 5Q11 1 20 11Q29 1 38 5"/></svg><svg viewBox="0 0 40 16"><path d="M2 5Q11 1 20 11Q29 1 38 5"/></svg><svg viewBox="0 0 40 16"><path d="M2 5Q11 1 20 11Q29 1 38 5"/></svg></div>
-          <div class="sky sky-sun"><img src="/images/sun-rays.webp" alt=""><img src="/images/sun-core.webp" alt=""></div><img class="sky sky-moon" src="/images/moon.webp" alt="">
           <img class="sky sky-cloud c1" src="/images/cloud.webp" alt=""><img class="sky sky-cloud c2" src="/images/cloud.webp" alt="">
           <img class="sky sky-dark c1" src="/images/cloud-dark.webp" alt=""><img class="sky sky-dark c2" src="/images/cloud-dark.webp" alt="">
           <div class="fall" id="fall" aria-hidden="true"></div><div class="flash" aria-hidden="true"></div>
           <svg class="leads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M28 9L48 20M11 23L25 35M84 26L84 44M17 87L30 66M83 87L73 66"/>
+            <path d="M28 9L49 29M11 23L24 40M84 26L84 44M17 87L30 66M83 87L73 66"/>
           </svg>
+          <p id="sceneClock" class="scene-clock"></p>
           <div class="call call-a"><svg class="c-green"><use href="#i-temp"/></svg><span>최고 / 최저<b id="callRange">-</b></span></div>
           <div class="call call-b"><svg class="c-blue"><use href="#i-drop"/></svg><span>강수확률<b id="callRain">-</b></span></div>
           <div class="call call-c"><svg class="c-blue"><use href="#i-wind"/></svg><span>바람 <b id="callWind">-</b><b id="callWindText"></b></span></div>

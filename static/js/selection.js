@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   regions: [], weather: [], events: [], news: [], created: [], air: [],
   view: "home", regionId: "", group: "", search: "",
-  forecast: null, usingModel: false, chart: null,
+  forecast: null, usingModel: false, updatedAt: 0, chart: null,
   climateRequest: 0, refreshRequest: 0, forecastRequest: 0
 };
 
@@ -27,10 +27,10 @@ const REGION_COORDINATES = {
 };
 
 const GROUPS = [
-  { key: "capital", name: "서울·경기", image: "region-capital", tone: "#e2efcf", codes: ["seoul", "gyeonggi", "incheon"] },
-  { key: "gangwon", name: "강원", image: "region-gangwon", tone: "#d5e8f5", codes: ["gangwon"] },
-  { key: "plains", name: "충청·호남", image: "region-plains", tone: "#d8ecd6", codes: ["daejeon", "sejong", "chungbuk", "chungnam", "gwangju", "jeonbuk", "jeonnam"] },
-  { key: "south", name: "영남·제주", image: "region-south", tone: "#d0ebf2", codes: ["busan", "daegu", "ulsan", "gyeongbuk", "gyeongnam", "jeju"] }
+  { key: "capital", name: "서울·경기", image: "seoul", tone: "#e2efcf", codes: ["seoul", "gyeonggi", "incheon"] },
+  { key: "gangwon", name: "강원", image: "gangwon", tone: "#d5e8f5", codes: ["gangwon"] },
+  { key: "plains", name: "충청·호남", image: "jeonbuk", tone: "#d8ecd6", codes: ["daejeon", "sejong", "chungbuk", "chungnam", "gwangju", "jeonbuk", "jeonnam"] },
+  { key: "south", name: "영남·제주", image: "jeju", tone: "#d0ebf2", codes: ["busan", "daegu", "ulsan", "gyeongbuk", "gyeongnam", "jeju"] }
 ];
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -202,6 +202,7 @@ async function refreshData() {
     // 방금 만든 기사가 아직 서버 목록에 없으면 함께 보여 줍니다.
     state.news = state.created.filter((a) => !state.news.some((n) => String(n.id) === String(a.id))).concat(state.news);
 
+    if (state.weather.length) state.updatedAt = Date.now();
     const messages = [...failures].map(([reason, list]) => `${list.join("·")}: ${reason}`);
     if (messages.length && state.usingModel) messages.push("지금 보이는 날씨는 Open-Meteo 예보 모델의 현재값입니다.");
     showError(messages.join(" "));
@@ -233,8 +234,8 @@ async function loadForecast() {
   const params = {
     latitude: coordinates[0], longitude: coordinates[1], timezone: "Asia/Seoul", forecast_days: 7,
     current: "apparent_temperature,is_day",
-    hourly: "temperature_2m,precipitation_probability,weather_code",
-    daily: "temperature_2m_max,temperature_2m_min,weather_code,uv_index_max"
+    hourly: "temperature_2m,precipitation_probability,weather_code,snow_depth",
+    daily: "temperature_2m_max,temperature_2m_min,weather_code,uv_index_max,sunrise,sunset"
   };
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   try {
@@ -310,18 +311,117 @@ function renderNow() {
     box.replaceChildren("야외활동 지수 ", el("b", "", `${score} / 100 `), el("i", "", score >= 80 ? "쾌적" : score >= 60 ? "좋음" : score >= 40 ? "보통" : "주의"));
   } else box.textContent = "야외활동 지수 -";
 
-  // 가운데 미니어처의 하늘과 바람
+  renderStage(v);
+}
+
+/* ---------- 가운데 도시: 고른 지역의 지금 모습 ---------- */
+
+// 지역별 그림에서 반짝이는 불빛, 레이더, 굴뚝의 위치 (그림 너비를 100으로 본 가로·세로)
+const SCENES = {
+  gwangju: {radar: true},
+  daejeon: {radar: true},
+  sejong: {radar: true},
+  gyeonggi: {radar: true},
+  seoul: {beacon: [50.26, 0.3], radar: true},
+  daegu: {beacon: [50.52, 5.6]},
+  incheon: {beacon: [37.49, 16.41]},
+  jeju: {beacon: [51.04, 60.75]},
+  ulsan: {smoke: [[47.39, 16.18], [51.3, 14.98], [55.21, 19.97]]}
+};
+
+function sunPhase() {
+  const daily = state.forecast?.daily;
+  // 예보 시각은 한국 시간이므로 +09:00을 붙여 비교합니다.
+  const time = (text) => new Date(`${text}:00+09:00`).getTime();
+  const now = Date.now();
+  let rise, set, nextRise;
+  if (daily?.sunrise?.[0]) {
+    rise = time(daily.sunrise[0]); set = time(daily.sunset[0]); nextRise = time(daily.sunrise[1] || daily.sunrise[0]);
+  } else {
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+    rise = time(`${day}T06:30`); set = time(`${day}T18:30`); nextRise = rise + 864e5;
+  }
+  const day = 864e5, near = 40 * 60000;
+  const light = now >= rise && now < set;
+  const share = light ? (now - rise) / (set - rise) : now < rise ? (now - (set - day)) / (rise - (set - day)) : (now - set) / (nextRise - set);
+  const twilight = Math.abs(now - rise) < near || Math.abs(now - set) < near;
+  return { light, share: Math.min(1, Math.max(0, share)), name: twilight ? "dusk" : light ? "day" : "night",
+    label: twilight ? (Math.abs(now - rise) < near ? "해 뜰 무렵" : "해 질 무렵") : light ? "낮" : "밤" };
+}
+
+function hasSnow(v) {
+  if (v.weather && skyOf(v.weather.weather_code) === "snow") return true;
+  const i = nowIndex();
+  return i >= 0 && Number(state.forecast.hourly.snow_depth?.[i]) >= .01;
+}
+
+let sceneKey = "";
+async function showScene(code, snow) {
+  const key = `${code}${snow ? "-snow" : ""}`;
+  if (key === sceneKey) return;
+  sceneKey = key;
+  const files = { sceneBack: `/images/regions/${key}.webp`, sceneFront: `/images/regions/${key}-front.webp`, sceneLights: `/images/regions/${code}-lights.webp` };
+  // 세 그림이 모두 준비된 다음 한꺼번에 바꿔서 조각이 어긋나 보이지 않게 합니다.
+  try {
+    await Promise.all(Object.values(files).map((src) => { const image = new Image(); image.src = src; return image.decode(); }));
+  } catch (error) {
+    console.error("도시 그림을 불러오지 못했습니다:", error);
+    if (key === sceneKey) sceneKey = "";
+    return;
+  }
+  if (key !== sceneKey) return;
+  const world = document.querySelector(".world");
+  if (!isStill() && $("sceneBack").src) await world.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }], { duration: 220, easing: "ease-in" }).finished;
+  if (key !== sceneKey) return;
+  Object.entries(files).forEach(([id, src]) => { $(id).src = src; });
+  const name = state.regions.find((r) => r.city_code === code)?.region_name || "";
+  $("sceneBack").alt = `${name}의 특징을 담은 3D 미니어처${snow ? ", 눈이 쌓인 모습" : ""}`;
+  const extra = SCENES[code] || {};
+  document.querySelector(".beacon").hidden = !extra.beacon;
+  if (extra.beacon) { world.style.setProperty("--bx", `${extra.beacon[0]}cqw`); world.style.setProperty("--by", `${extra.beacon[1]}cqw`); }
+  document.querySelector(".ping").hidden = !extra.radar;
+  $("smoke").replaceChildren(...(extra.smoke || []).flatMap(([x, y]) => [0, 1].map(() => {
+    const puff = el("i");
+    puff.style.left = `${x}cqw`;
+    puff.style.top = `${y}cqw`;
+    return puff;
+  })));
+  if (!isStill()) world.animate([{ opacity: 0, transform: "translateY(14px) scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 520, easing: "cubic-bezier(.2,.9,.3,1.2)" });
+}
+
+function renderStage(v = currentValues()) {
   const stage = $("stage");
+  const region = regionOf(state.regionId);
+  if (region) showScene(region.city_code, hasSnow(v));
+
+  // 바람: 풍력발전기, 구름, 빗줄기 기울기
   if (v.ms != null) {
     stage.style.setProperty("--spin", `${Math.min(16, Math.max(1.4, 16 / (v.ms + .6))).toFixed(1)}s`);
     stage.style.setProperty("--drift", `${Math.min(16, Math.max(5, 16 - v.ms)).toFixed(1)}s`);
+    stage.style.setProperty("--slant", `${Math.min(35, 3 + v.ms * 2.2).toFixed(0)}deg`);
   }
+
+  // 해와 달: 뜬 뒤 지난 시간만큼 왼쪽에서 오른쪽으로 움직입니다.
+  const phase = sunPhase();
+  stage.classList.toggle("night", phase.name === "night");
+  stage.classList.toggle("dusk", phase.name === "dusk");
+  stage.classList.toggle("moon", !phase.light);
+  stage.style.setProperty("--sx", `${(20 + phase.share * 60).toFixed(1)}%`);
+  stage.style.setProperty("--sy", `${(24 - 24 * Math.sin(Math.PI * phase.share)).toFixed(1)}%`);
+
+  const minutes = Math.floor((Date.now() - state.updatedAt) / 60000);
+  const clock = $("sceneClock");
+  clock.replaceChildren(el("b", "", region?.region_name || ""),
+    `${new Date().toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" })} · ${phase.label}`,
+    state.updatedAt ? ` · ${minutes < 1 ? "방금" : `${minutes}분 전`} 갱신` : "");
+  clock.classList.toggle("old", !state.updatedAt || minutes >= 15);
+
+  // 하늘과 비·눈의 양
   const sky = v.weather ? skyOf(v.weather.weather_code) : "partly";
-  stage.classList.toggle("night", state.forecast?.current?.is_day === 0);
-  if (stage.dataset.sky !== sky || !stage.dataset.ready) {
-    stage.dataset.sky = sky;
-    stage.dataset.ready = "1";
-    const drops = { rain: 60, thunder: 80, snow: 46 }[sky] || 0;
+  stage.dataset.sky = sky;
+  const amount = Number(v.weather?.precipitation) || 0;
+  const drops = sky === "snow" ? (amount > 2 ? 80 : 46) : sky === "rain" || sky === "thunder" ? (amount > 7 ? 120 : amount > 1.5 ? 80 : 45) : 0;
+  if ($("fall").childElementCount !== drops) {
     $("fall").replaceChildren(...Array.from({ length: drops }, (_, i) => {
       const drop = el("i");
       drop.style.left = `${(i * 37 + 7) % 100}%`;
@@ -329,6 +429,18 @@ function renderNow() {
       return drop;
     }));
   }
+}
+
+// 카드에 넣는 작은 미니어처. 그 지역의 날씨에 맞는 해·구름·비·눈이 붙습니다.
+function miniScene(src, code) {
+  const sky = code == null ? "partly" : skyOf(code);
+  const land = el("img", "mini-land");
+  land.src = src; land.alt = ""; land.loading = "lazy";
+  const parts = { clear: ["m-sun"], partly: ["m-sun", "m-cloud"], cloudy: ["m-cloud", "m-cloud"], fog: ["m-cloud"],
+    rain: ["m-cloud", "m-cloud", "m-fall"], thunder: ["m-cloud", "m-cloud", "m-fall"], snow: ["m-cloud", "m-cloud", "m-fall"] }[sky];
+  const box = el("span", `mini${sunPhase().light ? "" : " night"}`, land, ...parts.map((name) => el("i", name)));
+  box.dataset.sky = sky;
+  return box;
 }
 
 function svg(tag, attributes, text) {
@@ -427,7 +539,7 @@ function sortedEvents() {
 
 function thumb(item) {
   const image = el("img");
-  image.src = `/images/${groupOf(item).image}.webp`;
+  image.src = `/images/regions/${codeOf(item) || groupOf(item).image}-thumb.webp`;
   image.alt = "";
   return image;
 }
@@ -485,7 +597,8 @@ function renderGroups() {
     const counts = {};
     items.forEach((i) => { const s = statusOf(i); counts[s] = (counts[s] || 0) + 1; });
     const common = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
-    const image = el("img"); image.src = `/images/${group.image}.webp`; image.alt = "";
+    const main = items.find((i) => statusOf(i) === common);
+    const image = miniScene(`/images/regions/${group.image}${main && skyOf(main.weather_code) === "snow" ? "-snow" : ""}-thumb.webp`, main?.weather_code);
     const value = el("b", "", temps.length ? `${num(temps.reduce((a, b) => a + b, 0) / temps.length)}°C ` : "- ",
       temps.length > 1 ? el("small", "", "평균") : null);
     const card = el("button", "group", image, el("strong", "", group.name),
@@ -566,6 +679,7 @@ function renderWeather() {
       ["미세먼지", air?.pm10 != null ? `${num(air.pm10, 0)} ${air.pm10_grade}` : "-"], ["초미세먼지", air?.pm25 != null ? `${num(air.pm25, 0)} ${air.pm25_grade}` : "-"]]
       .forEach(([k, v]) => list.append(el("dt", "", k), el("dd", "", v)));
     const card = el("button", "card weather-card", el("header", "", nameOf(item), weatherIcon(item.weather_code)),
+      miniScene(`/images/regions/${codeOf(item)}${skyOf(item.weather_code) === "snow" ? "-snow" : ""}-thumb.webp`, item.weather_code),
       el("p", "big", `${num(item.temperature)}° `, el("small", "", statusOf(item))), list);
     card.classList.toggle("on", String(item.region_id) === state.regionId);
     card.addEventListener("click", () => { selectRegion(item.region_id); switchView("home"); });
@@ -825,8 +939,15 @@ function initialize() {
   startMotion();
   switchView("home");
   refreshData();
-  // 5분마다 최신 자료로 갱신합니다.
+  // 5분마다 최신 자료를 받고, 해·달의 위치와 시각은 30초마다 맞춥니다.
   setInterval(refreshData, 5 * 60 * 1000);
+  setInterval(() => renderStage(), 30 * 1000);
+  // 다른 탭에 있다가 돌아왔을 때 자료가 오래됐으면 바로 새로 받습니다.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    renderStage();
+    if (Date.now() - state.updatedAt > 3 * 60 * 1000) refreshData();
+  });
 }
 
 document.addEventListener("DOMContentLoaded", initialize);
