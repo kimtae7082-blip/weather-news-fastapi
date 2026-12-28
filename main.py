@@ -3,6 +3,7 @@
 # 전국 날씨 뉴스 앱 - FastAPI main.py
 # ==============================================
 
+import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
@@ -37,6 +38,15 @@ app.mount(
     "/js",
     StaticFiles(directory=PUBLIC / "js"),
     name="js"
+)
+
+# 화면에 쓰는 그림 (WebP 형식을 모르는 서버에서도 그림으로 보내도록 지정)
+mimetypes.add_type("image/webp", ".webp")
+
+app.mount(
+    "/images",
+    StaticFiles(directory=PUBLIC / "images"),
+    name="images"
 )
 
 

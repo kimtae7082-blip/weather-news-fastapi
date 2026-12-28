@@ -1,2303 +1,714 @@
-
-
 "use strict";
 
-
+/* =========================================================
+   날씨 뉴스 화면
+   - 관측·위험·뉴스·대기질: 우리 서버(/api)
+   - 예보(시간별·요일별·자외선): Open-Meteo
+   ========================================================= */
 
 const API = "/api";
-
-
-
-const state = {
-
-  regions: [],
-
-  weather: [],
-
-  events: [],
-
-  news: [],
-
-  created: [],
-
-  air: [],
-
-  view: "home",
-
-  regionId: "",
-
-  chart: null,
-
-  climateRequest: 0,
-
-  refreshRequest: 0
-
-};
-
-
-
 const $ = (id) => document.getElementById(id);
 
-
-
-function createElement(tag, className, text) {
-
-  const element = document.createElement(tag);
-
-  if (className) element.className = className;
-
-  if (text !== undefined) element.textContent = text;
-
-  return element;
-
-}
-
-
-
-function clear(element) {
-
-    if (!element) {
-
-        console.error(
-
-            "HTML 요소를 찾을 수 없습니다.",
-
-            new Error().stack
-
-        );
-
-        return false;
-
-    }
-
-
-
-    element.replaceChildren();
-
-    return true;
-
-}
-
-
-
-function setText(id, value) {
-
-  $(id).textContent = value;
-
-}
-
-
-
-function showError(message) {
-
-  const box = $("errorBox");
-
-  box.textContent = message;
-
-  box.classList.remove("hidden");
-
-}
-
-
-
-function clearError() {
-
-  $("errorBox").classList.add("hidden");
-
-}
-
-
-
-function setLoading(visible) {
-
-  $("loadingBox").classList.toggle("hidden", !visible);
-
-}
-
-
-
-function formatNumber(value, digits = 1) {
-
-  if (value === null || value === undefined || value === "") {
-
-    return "-";
-
-  }
-
-  const number = Number(value);
-
-  return Number.isFinite(number) ? number.toFixed(digits) : "-";
-
-}
-
-
-
-function formatDate(value) {
-
-  if (!value) return "시간 정보 없음";
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) return String(value);
-
-  return date.toLocaleString("ko-KR");
-
-}
-
-
-
-function regionName(id) {
-
-  const found = state.regions.find(
-
-    (region) => String(region.region_id) === String(id)
-
-  );
-
-  return found ? found.region_name : "선택 지역";
-
-}
-
-
-
-function getRegionIdFromName(name) {
-
-  const found = state.regions.find(
-
-    (region) => region.region_name === name
-
-  );
-
-  return found ? String(found.region_id) : null;
-
-}
-
-
-
-function matchesRegion(item) {
-
-  if (!state.regionId) return true;
-
-
-
-  if (item.region_id !== undefined && item.region_id !== null) {
-
-    return String(item.region_id) === state.regionId;
-
-  }
-
-
-
-  if (item.region !== undefined) {
-
-    return getRegionIdFromName(item.region) === state.regionId;
-
-  }
-
-
-
-  if (item.region_name !== undefined) {
-
-    return getRegionIdFromName(item.region_name) === state.regionId;
-
-  }
-
-
-
-  return false;
-
-}
-
-
-
-function filterRegion(items) {
-
-  return items.filter(matchesRegion);
-
-}
-
-
-
-async function apiRequest(path, options = {}) {
-
-  const response = await fetch(`${API}${path}`, {
-
-    ...options,
-
-    headers: {
-
-      "Accept": "application/json",
-
-      ...(options.headers || {})
-
-    }
-
-  });
-
-
-
-  let result;
-
-  try {
-
-    result = await response.json();
-
-  } catch {
-
-    throw new Error(`서버 응답 오류 (${response.status})`);
-
-  }
-
-
-
-  if (!response.ok || result.success === false) {
-
-    const detail = result.detail;
-
-    const message =
-
-      typeof detail === "string"
-
-        ? detail
-
-        : detail?.message || result.message || "요청 실패";
-
-    throw new Error(message);
-
-  }
-
-
-
-  // 생성한 기사를 기억해 새로고침 직후에도 목록에 표시
-  if (path.startsWith("/weather-news/generate/") && Array.isArray(result.data)) {
-    const made = result.data.filter(a => a.created_at);
-    state.created = made.concat(
-      state.created.filter(a => !made.some(b => String(b.id) === String(a.id)))
-    );
-  }
-
-  return result.data !== undefined ? result.data : result;
-
-}
-
-
-
-async function loadRegions() {
-
-  state.regions = await apiRequest("/regions");
-
-
-
-  const select = $("regionSelect");
-
-  clear(select);
-
-  select.appendChild(createElement("option", "", "전국 전체"));
-
-  select.firstChild.value = "";
-
-
-
-  for (const region of state.regions) {
-
-    const option = createElement(
-
-      "option", "", region.region_name
-
-    );
-
-    option.value = String(region.region_id);
-
-    select.appendChild(option);
-
-  }
-
-
-
-  select.value = state.regionId;
-
-}
-
-
-
-async function refreshData() {
-
-  const requestId = ++state.refreshRequest;
-
-  clearError();
-
-  setLoading(true);
-
-
-
-  try {
-
-    const endpoints = [
-
-      "/weather/observations",
-
-      "/weather/events",
-
-      "/weather-news",
-
-      "/air-quality"
-
-    ];
-
-
-
-    const results = await Promise.allSettled(
-
-      endpoints.map((path) => apiRequest(path))
-
-    );
-
-
-
-    if (requestId !== state.refreshRequest) return;
-
-
-
-    const keys = ["weather", "events", "news", "air"];
-
-    const failures = [];
-
-
-
-    results.forEach((result, index) => {
-
-      const key = keys[index];
-
-
-
-      if (result.status === "fulfilled") {
-
-        state[key] = Array.isArray(result.value)
-
-          ? result.value
-
-          : [];
-
-      } else {
-
-        state[key] = [];
-
-        failures.push(`${key}: ${result.reason.message}`);
-
-      }
-
-    });
-
-
-
-    // 이 화면에서 방금 생성한 기사가 목록에 없으면 함께 표시
-    state.news = state.created
-      .filter(a => !state.news.some(n => String(n.id) === String(a.id)))
-      .concat(state.news);
-
-    // 기존 화면 전체 갱신
-renderAll();
-
-// 요일별 날씨 + 1시간 간격 예보 갱신
-await loadWeatherForecast();
-
-
-    if (failures.length) {
-
-      showError(
-
-        "일부 데이터를 불러오지 못했습니다. " +
-
-        failures.join(" / ")
-
-      );
-
-    }
-
-
-
-    $("liveStatus").textContent =
-
-      failures.length ? "● 일부 데이터 오류" : "● 데이터 연결됨";
-
-
-
-    $("liveStatus").classList.toggle(
-
-      "offline", failures.length > 0
-
-    );
-
-
-
-  } catch (error) {
-
-    showError(error.message);
-
-    $("liveStatus").textContent = "● 연결 오류";
-
-    $("liveStatus").classList.add("offline");
-
-  } finally {
-
-    if (requestId === state.refreshRequest) {
-
-      setLoading(false);
-
-    }
-
-  }
-
-}
-
-
-
-function updateClock() {
-
-  setText(
-
-    "currentTime",
-
-    new Date().toLocaleString("ko-KR", {
-
-      dateStyle: "medium",
-
-      timeStyle: "short"
-
-    })
-
-  );
-
-}
-
-
-
-function switchView(view) {
-
-  state.view = view;
-
-
-
-  document.querySelectorAll(".view").forEach((element) => {
-
-    element.classList.toggle(
-
-      "hidden",
-
-      element.id !== `${view}View`
-
-    );
-
-  });
-
-
-
-  document.querySelectorAll(".nav-link").forEach((button) => {
-
-    button.classList.toggle(
-
-      "active",
-
-      button.dataset.view === view
-
-    );
-
-  });
-
-
-
-  const titles = {
-
-    home: ["오늘의 날씨 뉴스",
-
-      "전국 기상 관측 데이터와 최신 날씨 뉴스"],
-
-    weather: ["전국 날씨",
-
-      "지역별 기온, 습도, 풍속 및 강수량"],
-
-    events: ["기상 위험 정보",
-
-      "관측 데이터 기반 자체 기상 위험 분석"],
-
-    climate: ["기후변화 분석",
-
-      "연도별 기온, 강수량 및 폭염일수 비교"]
-
-  };
-
-
-
-  setText("pageTitle", titles[view][0]);
-
-  setText("pageDescription", titles[view][1]);
-
-
-
-  if (view === "climate") {
-
-    loadClimate();
-
-  }
-
-}
-
-
-
-function renderAll() {
-  const sections = [
-    ["오늘의 날씨", renderTodayWeather],
-    ["메인 뉴스", renderHero],
-    ["뉴스 목록", renderNews],
-    ["전국 날씨", renderWeather],
-    ["기상 위험", renderEvents],
-    ["위험 요약", renderRiskSummary],
-    ["미세먼지", renderAir],
-    ["홈 사이드바", renderSidebar],
-    ["기상 속보", renderTicker]
-  ];
-
-  for (const [name, render] of sections) {
-    try {
-      render();
-    } catch (error) {
-      console.error(`${name} 렌더링 실패:`, error);
-    }
-  }
-}
-
-function getSortedNews() {
-
-  return filterRegion(state.news).slice().sort((a, b) => {
-
-    const aDate = new Date(a.created_at || 0).getTime() || 0;
-
-    const bDate = new Date(b.created_at || 0).getTime() || 0;
-
-    return bDate - aDate;
-
-  });
-
-}
-
-
-
-function renderHero() {
-
-  const hero = $("heroArticle");
-
-  const overlay = hero.querySelector(".hero-overlay");
-
-  clear(overlay);
-
-
-
-  const article = getSortedNews()[0];
-
-
-
-  overlay.appendChild(
-
-    createElement("span", "category-label", "TOP WEATHER STORY")
-
-  );
-
-
-
-  const title = createElement(
-
-    "h2", "",
-
-    article?.news_title || "오늘의 주요 날씨 뉴스"
-
-  );
-
-
-
-  const description = createElement(
-
-    "p", "",
-
-    article
-
-      ? String(article.news_content || "").slice(0, 150)
-
-      : "아직 등록된 날씨 뉴스가 없습니다."
-
-  );
-
-
-
-  overlay.append(title, description);
-
-
-
-  hero.style.cursor = article ? "pointer" : "default";
-
-  hero.onclick = article ? () => openArticle(article) : null;
-
-}
-
-
-
-function renderNews() {
-
-  const container = $("newsList");
-
-  clear(container);
-
-
-
-  const news = getSortedNews();
-
-
-
-  if (!news.length) {
-
-    container.appendChild(
-
-      createElement(
-
-        "p", "empty-state",
-
-        "선택한 지역에 등록된 날씨 뉴스가 없습니다."
-
-      )
-
-    );
-
-    return;
-
-  }
-
-
-
-  for (const article of news) {
-
-    const button = createElement("button", "news-item");
-
-    button.type = "button";
-
-
-
-    const category = createElement(
-
-      "span", "news-category",
-
-      article.region || regionName(article.region_id)
-
-    );
-
-
-
-    const title = createElement(
-
-      "span", "news-title",
-
-      article.news_title || "제목 없는 뉴스"
-
-    );
-
-
-
-    const preview = createElement(
-
-      "span", "news-preview",
-
-      String(article.news_content || "")
-
-        .replace(/\s+/g, " ")
-
-        .slice(0, 180)
-
-    );
-
-
-
-    const meta = createElement(
-
-      "span", "news-meta",
-
-      formatDate(article.created_at)
-
-    );
-
-
-
-    button.append(category, title, preview, meta);
-
-    button.addEventListener("click", () => openArticle(article));
-
-    container.appendChild(button);
-
-  }
-
-}
-
-
-
-function openArticle(article) {
-
-  setText("articleTitle", article.news_title || "날씨 뉴스");
-
-
-
-  const region = article.region ||
-
-    regionName(article.region_id);
-
-
-
-  setText(
-
-    "articleMeta",
-
-    `${region} · ${formatDate(article.created_at)}`
-
-  );
-
-
-
-  setText("articleBody", article.news_content || "");
-
-  $("articleModal").classList.remove("hidden");
-
-  document.body.style.overflow = "hidden";
-
-  $("closeModalButton").focus();
-
-}
-
-
-
-function closeArticle() {
-
-  $("articleModal").classList.add("hidden");
-
-  document.body.style.overflow = "";
-
-}
-
-
-
-function getLatestWeather() {
-
-  return filterRegion(state.weather);
-
-}
-
-
-
-function weatherCard(item) {
-
-  const card = createElement("article", "weather-card");
-
-  const region = createElement(
-
-    "h3", "card-region",
-
-    item.region_name || regionName(item.region_id)
-
-  );
-
-
-
-  const value = createElement(
-
-    "div", "card-value",
-
-    `${formatNumber(item.temperature)}℃`
-
-  );
-
-
-
-  const details = createElement(
-
-    "div", "card-details",
-
-    `습도 ${formatNumber(item.humidity, 0)}% · ` +
-
-    `풍속 ${formatNumber(item.wind_speed)} km/h`
-
-  );
-
-
-
-  details.appendChild(
-
-    createElement(
-
-      "div", "",
-
-      `강수량 ${formatNumber(item.precipitation)} mm`
-
-    )
-
-  );
-
-
-
-  card.append(region, value, details);
-
-  return card;
-
-}
-
-
-
-function renderWeather() {
-
-  const grid = $("weatherGrid");
-
-  clear(grid);
-
-
-
-  const items = getLatestWeather();
-
-
-
-  if (!items.length) {
-
-    grid.appendChild(
-
-      createElement("p", "empty-state", "날씨 데이터가 없습니다.")
-
-    );
-
-    return;
-
-  }
-
-
-
-  items.forEach((item) => grid.appendChild(weatherCard(item)));
-
-}
-
-
-
-function eventCard(item) {
-
-  const card = createElement("article", "event-card");
-
-
-
-  const title = createElement(
-
-    "h3", "card-region",
-
-    item.region_name || regionName(item.region_id)
-
-  );
-
-
-
-  const severity = createElement(
-
-    "span",
-
-    "severity" +
-
-      (String(item.severity_level || "").includes("경보")
-
-        ? " danger" : ""),
-
-    `${item.event_type || "기상 이벤트"} · ` +
-
-    `${item.severity_level || "주의"}`
-
-  );
-
-
-
-  const description = createElement(
-
-    "p", "card-details",
-
-    item.description || "상세 정보가 없습니다."
-
-  );
-
-
-
-  card.append(title, severity, description);
-
-  return card;
-
-}
-
-
-
-function renderEvents() {
-
-  const grid = $("eventsList");
-
-  clear(grid);
-
-
-
-  const items = filterRegion(state.events);
-
-
-
-  if (!items.length) {
-
-    grid.appendChild(
-
-      createElement(
-
-        "p", "empty-state",
-
-        "현재 등록된 기상 이벤트가 없습니다."
-
-      )
-
-    );
-
-    return;
-
-  }
-
-
-
-  items.forEach((item) => grid.appendChild(eventCard(item)));
-
-}
-
-
-
-function airCard(item) {
-
-  const card = createElement("article", "weather-card");
-
-
-
-  card.appendChild(
-
-    createElement(
-
-      "h3", "card-region",
-
-      item.region_name || regionName(item.region_id)
-
-    )
-
-  );
-
-
-
-  card.appendChild(
-
-    createElement(
-
-      "div", "card-value",
-
-      `${formatNumber(item.pm10, 0)}`
-
-    )
-
-  );
-
-
-
-  const details = createElement(
-
-    "div", "card-details",
-
-    "PM10 (㎍/㎥)"
-
-  );
-
-
-
-  details.appendChild(
-
-    createElement(
-
-      "div", "",
-
-      `PM2.5: ${formatNumber(item.pm25, 0)} ㎍/㎥`
-
-    )
-
-  );
-
-
-
-  details.appendChild(
-
-    createElement(
-
-      "div", "",
-
-      `미세먼지 등급: ${item.pm10_grade ?? "정보 없음"}`
-
-    )
-
-  );
-
-
-
-  card.appendChild(details);
-
-  return card;
-
-}
-
-
-
-function renderAir() {
-
-    const grid = document.getElementById("airGrid");
-
-
-
-    if (!grid) {
-
-        console.error("airGrid HTML 요소가 없습니다.");
-
-        return;
-
-    }
-
-
-
-    grid.replaceChildren();
-
-
-
-    const items = filterRegion(state.air);
-
-
-
-    if (!items.length) {
-
-        grid.appendChild(
-
-            createElement(
-
-                "p",
-
-                "empty-state",
-
-                "미세먼지 데이터가 없습니다."
-
-            )
-
-        );
-
-        return;
-
-    }
-
-
-
-    items.forEach((item) => {
-
-        grid.appendChild(airCard(item));
-
-    });
-
-}
-
-
-
-function renderSidebar() {
-
-    const weatherBox = $("sidebarWeather");
-
-    const eventsBox = $("sidebarEvents");
-
-    const airBox = $("sidebarAir");
-
-
-
-    // HTML 요소 존재 여부 확인
-
-    if (!weatherBox || !eventsBox || !airBox) {
-
-        console.error("사이드바 HTML 요소를 찾을 수 없습니다.", {
-
-            weatherBox,
-
-            eventsBox,
-
-            airBox
-
-        });
-
-        return;
-
-    }
-
-
-
-    // 기존 내용 초기화
-
-    clear(weatherBox);
-
-    clear(eventsBox);
-
-    clear(airBox);
-
-
-
-    // 1. 현재 날씨 표시
-
-    const current = getLatestWeather()[0];
-
-
-
-    if (current) {
-
-        weatherBox.appendChild(
-
-            createElement(
-
-                "div",
-
-                "summary-region",
-
-                current.region_name || regionName(current.region_id)
-
-            )
-
-        );
-
-
-
-        weatherBox.appendChild(
-
-            createElement(
-
-                "div",
-
-                "summary-temperature",
-
-                `${formatNumber(current.temperature)}℃`
-
-            )
-
-        );
-
-
-
-        const details = createElement("div", "summary-details");
-
-
-
-        [
-
-            `습도 ${formatNumber(current.humidity, 0)}%`,
-
-            `풍속 ${formatNumber(current.wind_speed)} km/h`,
-
-            `강수 ${formatNumber(current.precipitation)} mm`,
-
-            `관측 ${formatDate(current.observed_at)}`
-
-        ].forEach(text => {
-
-            details.appendChild(createElement("span", "", text));
-
-        });
-
-
-
-        weatherBox.appendChild(details);
-
-    } else {
-
-        weatherBox.appendChild(
-
-            createElement("p", "empty-state", "날씨 정보 없음")
-
-        );
-
-    }
-
-
-
-    // 2. 기상 위험 정보 표시
-
-    const events = filterRegion(state.events).slice(0, 4);
-
-
-
-    if (!events.length) {
-
-        eventsBox.appendChild(
-
-            createElement(
-
-                "p",
-
-                "empty-state",
-
-                "등록된 기상 위험 정보가 없습니다."
-
-            )
-
-        );
-
-    }
-
-
-
-    events.forEach(item => {
-
-        const row = createElement("div", "sidebar-item");
-
-
-
-        row.appendChild(
-
-            createElement(
-
-                "strong",
-
-                "",
-
-                `${item.region_name || regionName(item.region_id)} · ${item.event_type || "기상 이벤트"}`
-
-            )
-
-        );
-
-
-
-        row.appendChild(
-
-            createElement(
-
-                "span",
-
-                "",
-
-                item.description || ""
-
-            )
-
-        );
-
-
-
-        eventsBox.appendChild(row);
-
-    });
-
-
-
-    // 3. 미세먼지 정보 표시
-
-    const airItems = filterRegion(state.air).slice(0, 4);
-
-
-
-    if (!airItems.length) {
-
-        airBox.appendChild(
-
-            createElement(
-
-                "p",
-
-                "empty-state",
-
-                "대기질 정보 없음"
-
-            )
-
-        );
-
-    }
-
-
-
-    airItems.forEach(item => {
-
-        const row = createElement("div", "sidebar-item");
-
-
-
-        row.appendChild(
-
-            createElement(
-
-                "strong",
-
-                "",
-
-                item.region_name || regionName(item.region_id)
-
-            )
-
-        );
-
-
-
-        row.appendChild(
-
-            createElement(
-
-                "span",
-
-                "",
-
-                `PM10 ${formatNumber(item.pm10, 0)} · PM2.5 ${formatNumber(item.pm25, 0)}`
-
-            )
-
-        );
-
-
-
-        airBox.appendChild(row);
-
-    });
-
-}
-
-
-
-
-
-function renderTicker() {
-
-  const events = filterRegion(state.events);
-
-  const news = getSortedNews();
-
-
-
-  if (events.length) {
-
-    const item = events[0];
-
-    setText(
-
-      "tickerText",
-
-      `[자체 기상 분석] ` +
-
-      `${item.region_name || regionName(item.region_id)} · ` +
-
-      `${item.event_type || "기상 위험"} · ` +
-
-      `${item.description || ""}`
-
-    );
-
-  } else if (news.length) {
-
-    setText("tickerText", news[0].news_title);
-
-  } else {
-
-    setText(
-
-      "tickerText",
-
-      "현재 등록된 주요 기상 뉴스가 없습니다."
-
-    );
-
-  }
-
-}
-
-
-
-async function generateNews() {
-
-  const regionId = state.regionId;
-
-
-
-  if (!regionId) {
-
-    showError(
-
-      "뉴스를 생성하려면 상단에서 지역을 선택해주세요."
-
-    );
-
-    return;
-
-  }
-
-
-
-  const button = $("generateNewsButton");
-
-  button.disabled = true;
-
-  button.textContent = "뉴스 생성 중...";
-
-  clearError();
-
-
-
-  try {
-
-    const result = await apiRequest(
-
-      `/weather-news/generate/${regionId}`,
-
-      { method: "POST" }
-
-    );
-
-
-
-    await refreshData();
-
-
-
-    if (result.already_exists) {
-
-      setText(
-
-        "tickerText",
-
-        "해당 관측 데이터의 뉴스가 이미 생성되어 있습니다."
-
-      );
-
-    } else {
-
-      setText(
-
-        "tickerText",
-
-        `${regionName(regionId)} 날씨 뉴스가 생성되었습니다.`
-
-      );
-
-    }
-
-
-
-  } catch (error) {
-
-    showError(`뉴스 생성 실패: ${error.message}`);
-
-  } finally {
-
-    button.disabled = false;
-
-    button.textContent = "+ 선택 지역 뉴스 생성";
-
-  }
-
-}
-
-
-
-async function loadClimate() {
-
-  const requestId = ++state.climateRequest;
-
-
-
-  if (state.chart) {
-
-    state.chart.destroy();
-
-    state.chart = null;
-
-  }
-
-
-
-  if (!state.regionId) {
-
-    setText(
-
-      "climateSummary",
-
-      "상단에서 분석할 지역을 먼저 선택해주세요."
-
-    );
-
-    return;
-
-  }
-
-
-
-  setText("climateSummary", "기후 데이터를 불러오는 중입니다.");
-
-
-
-  try {
-
-    const data = await apiRequest(
-
-      `/climate/analysis/${state.regionId}`
-
-    );
-
-
-
-    if (requestId !== state.climateRequest) return;
-
-
-
-    const years = Array.isArray(data.years) ? data.years : [];
-
-
-
-    if (!years.length) {
-
-      setText("climateSummary", "분석 가능한 기후 데이터가 없습니다.");
-
-      return;
-
-    }
-
-
-
-    const chartType = $("chartSelect").value;
-
-
-
-    const settings = {
-
-      temperature: {
-
-        field: "avgTemperature",
-
-        label: "연평균 기온 (℃)",
-
-        type: "line"
-
-      },
-
-      rainfall: {
-
-        field: "rainfall",
-
-        label: "연간 강수량 (mm)",
-
-        type: "bar"
-
-      },
-
-      heatwave: {
-
-        field: "heatwaveDays",
-
-        label: "폭염일수 (일)",
-
-        type: "bar"
-
-      }
-
-    };
-
-
-
-    const setting = settings[chartType];
-
-
-
-    setText(
-
-      "climateSummary",
-
-      `${data.region || regionName(state.regionId)} · ` +
-
-      `${data.period || "연도별 분석"} · ${setting.label}`
-
-    );
-
-
-
-    if (typeof Chart === "undefined") {
-
-      throw new Error(
-
-        "Chart.js를 불러오지 못했습니다. 인터넷 연결을 확인하세요."
-
-      );
-
-    }
-
-
-
-    const canvas = $("weatherChart");
-
-
-
-    state.chart = new Chart(canvas, {
-
-      type: setting.type,
-
-      data: {
-
-        labels: years.map((item) => String(item.year)),
-
-        datasets: [{
-
-          label: setting.label,
-
-          data: years.map((item) => {
-
-            const value = item[setting.field];
-
-            return value == null ? null : Number(value);
-
-          }),
-
-          borderColor: "#38bdf8",
-
-          backgroundColor: "rgba(56,189,248,0.35)",
-
-          pointBackgroundColor: "#7dd3fc",
-
-          borderWidth: 3,
-
-          tension: 0.35,
-
-          fill: setting.type === "line"
-
-        }]
-
-      },
-
-      options: {
-
-        responsive: true,
-
-        maintainAspectRatio: false,
-
-        plugins: {
-
-          legend: {
-
-            labels: { color: "#dbeafe" }
-
-          }
-
-        },
-
-        scales: {
-
-          x: {
-
-            ticks: { color: "#9eafc6" },
-
-            grid: { color: "rgba(148,163,184,.1)" }
-
-          },
-
-          y: {
-
-            ticks: { color: "#9eafc6" },
-
-            grid: { color: "rgba(148,163,184,.15)" }
-
-          }
-
-        }
-
-      }
-
-    });
-
-
-
-  } catch (error) {
-
-    if (requestId === state.climateRequest) {
-
-      setText("climateSummary", `기후 분석 오류: ${error.message}`);
-
-    }
-
-  }
-
-}
-
-
-
-async function analyzeWeatherRisk() {
-
-    const button = document.getElementById(
-
-        "analyzeWeatherButton"
-
-    );
-
-
-
-    button.disabled = true;
-
-    button.textContent = "분석 중...";
-
-
-
-    clearError();
-
-
-
-    try {
-
-        await apiRequest("/weather/analyze", {
-
-            method: "POST"
-
-        });
-
-
-
-        await refreshData();
-
-
-
-        setText(
-
-            "tickerText",
-
-            "기상 위험 분석이 완료되었습니다."
-
-        );
-
-
-
-    } catch (error) {
-
-        showError(
-
-            "기상 위험 분석 실패: " + error.message
-
-        );
-
-    } finally {
-
-        button.disabled = false;
-
-        button.textContent = "⚠ 기상 위험 다시 분석";
-
-    }
-
-}
-
-
-
-function renderRiskSummary() {
-
-    const container = document.getElementById("riskSummary");
-
-
-
-    if (!container) {
-
-        console.warn("riskSummary 요소가 없습니다.");
-
-        return;
-
-    }
-
-
-
-    container.replaceChildren();
-
-
-
-    const events = filterRegion(state.events);
-
-
-
-    const warningCount = events.filter(
-
-        item => String(item.severity_level || "").includes("경보")
-
-    ).length;
-
-
-
-    const cautionCount = events.filter(
-
-        item => String(item.severity_level || "").includes("주의")
-
-    ).length;
-
-
-
-    const summaries = [
-
-        { label: "전체 위험 이벤트", count: events.length },
-
-        { label: "경보 수준", count: warningCount },
-
-        { label: "주의 수준", count: cautionCount }
-
-    ];
-
-
-
-    summaries.forEach(item => {
-
-        const card = document.createElement("div");
-
-        card.className = "risk-summary-card";
-
-
-
-        const label = document.createElement("span");
-
-        label.textContent = item.label;
-
-
-
-        const count = document.createElement("strong");
-
-        count.textContent = item.count;
-
-
-
-        card.append(label, count);
-
-        container.appendChild(card);
-
-    });
-
-}
-
-
-
-async function initialize() {
-
-  updateClock();
-
-
-
-  document.querySelectorAll(".nav-link").forEach((button) => {
-
-    button.addEventListener("click", () => {
-
-      switchView(button.dataset.view);
-
-    });
-
-  });
-
-
-
-  $("regionSelect").addEventListener("change", async (event) => {
-
-    state.regionId = event.target.value;
-
-    state.climateRequest++;
-
-    renderAll();
-
-  // 선택 지역의 요일별·시간별 예보 갱신
-    await loadWeatherForecast();
-
-    if (state.view === "climate") {
-
-      loadClimate();
-
-    }
-
-  });
-
-
-
-  $("chartSelect").addEventListener("change", loadClimate);
-
-
-
-  $("refreshButton").addEventListener("click", refreshData);
-
-
-
-  $("generateNewsButton").addEventListener(
-
-    "click", generateNews
-
-  );
-
-
-
-  $("closeModalButton").addEventListener(
-
-    "click", closeArticle
-
-  );
-
-
-
- const analyzeButton = document.getElementById(
-
-    "analyzeWeatherButton"
-
-);
-
-
-
-if (analyzeButton) {
-
-    analyzeButton.addEventListener(
-
-        "click",
-
-        analyzeWeatherRisk
-
-    );
-
-}
-
-
-
-  document.querySelectorAll("[data-close-modal]").forEach(
-
-    (element) => element.addEventListener("click", closeArticle)
-
-  );
-
-
-
-  document.addEventListener("keydown", (event) => {
-
-    if (event.key === "Escape") closeArticle();
-
-  });
-
-
-
-  switchView("home");
-
-
-
-  try {
-
-    await loadRegions();
-
-  } catch (error) {
-
-    showError(`지역 목록 조회 실패: ${error.message}`);
-
-  }
-
-
-
-  await refreshData();
-
-}
-
-
-
-function renderTodayWeather() {
-
-    const container = document.getElementById("todayWeather");
-
-
-
-    if (!container) return;
-
-
-
-    const items = filterRegion(state.weather);
-
-    const weather = items[0];
-
-
-
-    container.replaceChildren();
-
-
-
-    if (!weather) {
-
-        container.textContent = "현재 날씨 정보가 없습니다.";
-
-        return;
-
-    }
-
-
-
-    const title = document.createElement("h3");
-
-    title.textContent = weather.region_name || "선택 지역";
-
-
-
-    const temperature = document.createElement("h2");
-
-    temperature.textContent = `${weather.temperature}℃`;
-
-
-
-    const details = document.createElement("p");
-
-    details.textContent =
-
-        `습도 ${weather.humidity}% · ` +
-
-        `풍속 ${weather.wind_speed} km/h · ` +
-
-        `강수량 ${weather.precipitation ?? 0} mm`;
-
-
-
-    const updated = document.createElement("p");
-
-    updated.className = "section-note";
-
-    updated.textContent =
-
-        `관측 시각: ${weather.observed_at || "확인 중"}`;
-
-
-
-    container.append(title, temperature, details, updated);
-
-}
-
-// 요일을 한국어로 표시하기 위한 배열
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
-
-// 날씨 코드에 따라 아이콘을 결정하는 함수
-function getWeatherIcon(code) {
-    if (code === 0) return "☀️";
-    if ([1, 2].includes(code)) return "🌤️";
-    if (code === 3) return "☁️";
-    if ([45, 48].includes(code)) return "🌫️";
-    if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) {
-        return "🌧️";
-    }
-    if ([71, 73, 75, 77, 85, 86].includes(code)) return "❄️";
-    if ([95, 96, 99].includes(code)) return "⛈️";
-    return "🌥️";
-}
-
-
-// 전국 17개 시·도 대표 좌표
-// 각 지역 전체가 아닌 대표 지점의 날씨를 조회합니다.
-const REGION_COORDINATES = {
-    seoul: [37.5665, 126.9780],
-    busan: [35.1796, 129.0756],
-    daegu: [35.8714, 128.6014],
-    incheon: [37.4563, 126.7052],
-    gwangju: [35.1595, 126.8526],
-    daejeon: [36.3504, 127.3845],
-    ulsan: [35.5384, 129.3114],
-    sejong: [36.4800, 127.2890],
-    gyeonggi: [37.4138, 127.5183],
-    gangwon: [37.8228, 128.1555],
-    chungbuk: [36.8000, 127.7000],
-    chungnam: [36.5184, 126.8000],
-    jeonbuk: [35.8203, 127.1089],
-    jeonnam: [34.8679, 126.9910],
-    gyeongbuk: [36.4919, 128.8889],
-    gyeongnam: [35.4606, 128.2132],
-    jeju: [33.4996, 126.5312]
+const state = {
+  regions: [], weather: [], events: [], news: [], created: [], air: [],
+  view: "home", regionId: "", group: "", search: "",
+  forecast: null, usingModel: false, chart: null,
+  climateRequest: 0, refreshRequest: 0, forecastRequest: 0
 };
 
-// 선택한 지역의 요일별·시간별 날씨 예보 조회
-async function loadWeatherForecast() {
+// 지도 좌표는 각 시·도의 대표 지점입니다.
+const REGION_COORDINATES = {
+  seoul: [37.5665, 126.9780], busan: [35.1796, 129.0756], daegu: [35.8714, 128.6014],
+  incheon: [37.4563, 126.7052], gwangju: [35.1595, 126.8526], daejeon: [36.3504, 127.3845],
+  ulsan: [35.5384, 129.3114], sejong: [36.4800, 127.2890], gyeonggi: [37.4138, 127.5183],
+  gangwon: [37.8228, 128.1555], chungbuk: [36.8000, 127.7000], chungnam: [36.5184, 126.8000],
+  jeonbuk: [35.8203, 127.1089], jeonnam: [34.8679, 126.9910], gyeongbuk: [36.4919, 128.8889],
+  gyeongnam: [35.4606, 128.2132], jeju: [33.4996, 126.5312]
+};
 
-    const weeklyBox = document.getElementById("weeklyForecast");
-    const hourlyBox = document.getElementById("hourlyForecast");
+const GROUPS = [
+  { key: "capital", name: "서울·경기", image: "region-capital", tone: "#e2efcf", codes: ["seoul", "gyeonggi", "incheon"] },
+  { key: "gangwon", name: "강원", image: "region-gangwon", tone: "#d5e8f5", codes: ["gangwon"] },
+  { key: "plains", name: "충청·호남", image: "region-plains", tone: "#d8ecd6", codes: ["daejeon", "sejong", "chungbuk", "chungnam", "gwangju", "jeonbuk", "jeonnam"] },
+  { key: "south", name: "영남·제주", image: "region-south", tone: "#d0ebf2", codes: ["busan", "daegu", "ulsan", "gyeongbuk", "gyeongnam", "jeju"] }
+];
 
-    // HTML에 예보 영역이 없으면 종료
-    if (!weeklyBox || !hourlyBox) return;
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
-    weeklyBox.textContent = "요일별 예보를 불러오는 중...";
-    hourlyBox.textContent = "시간별 예보를 불러오는 중...";
+/* ---------- 공통 도우미 ---------- */
 
-    try {
-        // 지역 목록 확인
-        const regions = Array.isArray(state.regions)
-            ? state.regions
-            : [];
-
-        // 선택한 지역 찾기
-        const region = regions.find(
-            item => String(item.region_id) === String(state.regionId)
-        ) || regions.find(
-            item => item.city_code === "seoul"
-        );
-
-        if (!region) {
-            throw new Error("지역 데이터를 찾을 수 없습니다.");
-        }
-
-        // 지역 코드로 대표 좌표 가져오기
-        const coordinates = REGION_COORDINATES[region.city_code];
-
-        if (!coordinates) {
-            throw new Error(
-                `${region.city_code} 지역의 좌표가 없습니다.`
-            );
-        }
-
-        // 위도와 경도는 여기서 한 번만 선언
-        const [latitude, longitude] = coordinates;
-
-        console.log("선택 지역:", region.city_code);
-        console.log("위도:", latitude);
-        console.log("경도:", longitude);
-
-        // Open-Meteo API 주소 생성
-        const url = new URL(
-            "https://api.open-meteo.com/v1/forecast"
-        );
-
-        url.searchParams.set("latitude", latitude);
-        url.searchParams.set("longitude", longitude);
-        url.searchParams.set("timezone", "Asia/Seoul");
-        url.searchParams.set("forecast_days", "7");
-
-        // 시간별 날씨
-        url.searchParams.set(
-            "hourly",
-            "temperature_2m,precipitation_probability,weather_code"
-        );
-
-        // 요일별 날씨
-        url.searchParams.set(
-            "daily",
-            "temperature_2m_max,temperature_2m_min,weather_code"
-        );
-
-        console.log("예보 API 주소:", url.toString());
-
-        // API 요청
-        const response = await fetch(url.toString());
-
-        if (!response.ok) {
-            const errorText = await response.text();
-
-            throw new Error(
-                `날씨 API 오류 (${response.status}): ${errorText}`
-            );
-        }
-
-        // JSON 데이터 변환
-        const data = await response.json();
-
-        console.log("예보 데이터:", data);
-
-        // 응답 데이터 확인
-        if (!data.daily || !data.hourly) {
-            throw new Error("예보 데이터가 없습니다.");
-        }
-
-        // 요일별 예보 출력
-        renderWeeklyForecast(data.daily);
-
-        // 시간별 예보 출력
-        renderHourlyForecast(data.hourly);
-
-    } catch (error) {
-
-        console.error("날씨 예보 조회 실패:", error);
-
-        weeklyBox.textContent =
-            "요일별 예보를 불러오지 못했습니다.";
-
-        hourlyBox.textContent =
-            "시간별 예보를 불러오지 못했습니다.";
-    }
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (tag === "button") node.type = "button";
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
 }
 
+function setText(id, value) { $(id).textContent = value; }
 
-// 일주일 예보를 화면에 표시
-function renderWeeklyForecast(daily) {
-    const box = document.getElementById("weeklyForecast");
-    box.replaceChildren();
+function num(value, digits = 1) {
+  if (value === null || value === undefined || value === "") return "-";
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(digits) : "-";
+}
 
-    daily.time.forEach((dateString, index) => {
-        // API의 날짜 문자열을 이용해 요일 계산
-        const date = new Date(`${dateString}T12:00:00`);
-        const weekday = WEEKDAYS[date.getDay()];
+// 관측 시각은 UTC로 저장되므로, 시간대 표시가 없으면 UTC로 읽습니다.
+function parseTime(value, assumeUtc = false) {
+  if (!value) return null;
+  let text = String(value).replace(" ", "T");
+  if (assumeUtc && !/(Z|[+-]\d\d:?\d\d)$/.test(text)) text += "Z";
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
-        const card = document.createElement("div");
-        card.className = "forecast-card";
+function formatTime(value, assumeUtc) {
+  const date = parseTime(value, assumeUtc);
+  return date ? date.toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "시간 정보 없음";
+}
 
-        const day = document.createElement("strong");
-        day.textContent = `${weekday} (${dateString.slice(5)})`;
+function showMessage(id, message) {
+  $(id).textContent = message;
+  $(id).classList.toggle("hidden", !message);
+}
+const showError = (message) => showMessage("errorBox", message);
+const showNotice = (message) => showMessage("noticeBox", message);
 
-        const icon = document.createElement("div");
-        icon.className = "forecast-icon";
-        icon.textContent = getWeatherIcon(daily.weather_code[index]);
+const regionOf = (id) => state.regions.find((r) => String(r.region_id) === String(id));
+const codeOf = (item) => item.city_code || regionOf(item.region_id)?.city_code
+  || state.regions.find((r) => r.region_name === (item.region_name || item.region))?.city_code;
+const nameOf = (item) => item.region_name || item.region || regionOf(item.region_id)?.region_name || "지역";
+const groupOf = (item) => GROUPS.find((g) => g.codes.includes(codeOf(item))) || GROUPS[0];
+const forRegion = (items) => items.find((i) => String(i.region_id) === state.regionId);
 
-        const temperature = document.createElement("span");
-        temperature.textContent =
-            `${daily.temperature_2m_min[index]}° / ` +
-            `${daily.temperature_2m_max[index]}°`;
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API}${path}`, {
+    ...options, headers: { Accept: "application/json", ...(options.headers || {}) }
+  });
+  let result;
+  try { result = await response.json(); }
+  catch { throw new Error(`서버 응답 오류 (${response.status})`); }
+  if (!response.ok || result.success === false) {
+    const detail = result.detail;
+    throw new Error(typeof detail === "string" ? detail : detail?.message || result.message || "요청 실패");
+  }
+  return result.data !== undefined ? result.data : result;
+}
 
-        card.append(day, icon, temperature);
-        box.appendChild(card);
+/* ---------- 날씨 종류 ---------- */
+
+// OpenWeather 코드(200~804)와 Open-Meteo 코드(0~99)를 한 가지 이름으로 맞춥니다.
+function skyOf(code) {
+  code = Number(code);
+  if (code >= 200) {
+    if (code < 300) return "thunder";
+    if (code < 600) return "rain";
+    if (code < 700) return "snow";
+    if (code < 800) return "fog";
+    return code === 800 ? "clear" : code <= 802 ? "partly" : "cloudy";
+  }
+  if (code === 0) return "clear";
+  if (code <= 2) return "partly";
+  if (code === 3) return "cloudy";
+  if (code === 45 || code === 48) return "fog";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code >= 95) return "thunder";
+  return code >= 51 ? "rain" : "cloudy";
+}
+const SKY = {
+  clear: ["맑음", "☀️"], partly: ["구름 조금", "🌤️"], cloudy: ["흐림", "☁️"], fog: ["안개", "🌫️"],
+  rain: ["비", "🌧️"], snow: ["눈", "❄️"], thunder: ["뇌우", "⛈️"]
+};
+const statusOf = (item) => item.weather_status || SKY[skyOf(item.weather_code)][0];
+function weatherIcon(code) {
+  const [label, icon] = SKY[skyOf(code)];
+  const node = el("span", "wx", icon);
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", label);
+  return node;
+}
+
+function windText(ms) {
+  return ms < 1.6 ? "고요함" : ms < 3.4 ? "남실바람" : ms < 5.5 ? "산들바람" : ms < 8 ? "건들바람" : ms < 13.9 ? "강한 바람" : "매우 강함";
+}
+function uvText(uv) {
+  return uv < 3 ? "낮음" : uv < 6 ? "보통" : uv < 8 ? "높음" : uv < 11 ? "매우 높음" : "위험";
+}
+const clamp = (v, a = 0, b = 100) => Math.round(Math.min(b, Math.max(a, v)));
+
+/* ---------- 자료 불러오기 ---------- */
+
+async function loadRegions() {
+  state.regions = await apiRequest("/regions");
+  let saved = "";
+  try { saved = localStorage.getItem("region") || ""; } catch { /* 저장소를 쓸 수 없는 브라우저 */ }
+  const first = regionOf(saved) || state.regions.find((r) => r.city_code === "seoul") || state.regions[0];
+  state.regionId = first ? String(first.region_id) : "";
+  const option = (r) => { const o = el("option", "", r.region_name); o.value = String(r.region_id); return o; };
+  $("regionSelect").replaceChildren(...state.regions.map(option));
+  $("regionSelect").value = state.regionId;
+  $("regionNames").replaceChildren(...state.regions.map((r) => { const o = el("option"); o.value = r.region_name; return o; }));
+}
+
+// 예보 서비스에서 17개 지역의 현재값을 한 번에 받습니다. (관측을 못 받았을 때만 사용)
+async function loadModelWeather() {
+  const regions = state.regions.filter((r) => REGION_COORDINATES[r.city_code]);
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude", regions.map((r) => REGION_COORDINATES[r.city_code][0]).join(","));
+  url.searchParams.set("longitude", regions.map((r) => REGION_COORDINATES[r.city_code][1]).join(","));
+  url.searchParams.set("current", "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m");
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`예보 서비스 오류 (${response.status})`);
+  const list = [].concat(await response.json());
+  return regions.map((r, i) => ({ ...r,
+    temperature: list[i].current.temperature_2m, humidity: list[i].current.relative_humidity_2m,
+    precipitation: list[i].current.precipitation, weather_code: list[i].current.weather_code,
+    wind_speed: list[i].current.wind_speed_10m,
+    observed_at: new Date(list[i].current.time + "Z").toISOString() }));
+}
+
+async function refreshData() {
+  const requestId = ++state.refreshRequest;
+  $("refreshButton").classList.add("spin");
+  try {
+    if (!state.regions.length) await loadRegions();
+    loadForecast();
+    const keys = { weather: "/weather/observations", events: "/weather/events", news: "/weather-news", air: "/air-quality" };
+    const names = { weather: "날씨", events: "기상 위험", news: "뉴스", air: "대기질" };
+    const results = await Promise.allSettled(Object.values(keys).map((path) => apiRequest(path)));
+    if (requestId !== state.refreshRequest) return;
+
+    const failures = new Map();
+    Object.keys(keys).forEach((key, i) => {
+      const result = results[i];
+      state[key] = result.status === "fulfilled" && Array.isArray(result.value) ? result.value : [];
+      if (result.status === "rejected") {
+        const reason = result.reason.message;
+        failures.set(reason, [...(failures.get(reason) || []), names[key]]);
+      }
     });
+
+    // 날씨 관측이 비어 있으면 예보 서비스의 현재값으로 대신 보여 줍니다.
+    state.usingModel = false;
+    if (!state.weather.length) {
+      try {
+        const model = await loadModelWeather();
+        if (requestId !== state.refreshRequest) return;
+        state.weather = model;
+        state.usingModel = true;
+      } catch (error) { console.error("대체 날씨 조회 실패:", error); }
+    }
+
+    // 방금 만든 기사가 아직 서버 목록에 없으면 함께 보여 줍니다.
+    state.news = state.created.filter((a) => !state.news.some((n) => String(n.id) === String(a.id))).concat(state.news);
+
+    const messages = [...failures].map(([reason, list]) => `${list.join("·")}: ${reason}`);
+    if (messages.length && state.usingModel) messages.push("지금 보이는 날씨는 Open-Meteo 예보 모델의 현재값입니다.");
+    showError(messages.join(" "));
+    setStatus(messages.length ? "일부 데이터 오류" : "실시간 기상·뉴스", messages.length > 0);
+  } catch (error) {
+    if (requestId !== state.refreshRequest) return;
+    showError(`서버에 연결하지 못했습니다. ${error.message}`);
+    if (!state.forecast) state.forecast = false;
+    setStatus("연결 오류", true);
+  } finally {
+    if (requestId === state.refreshRequest) {
+      $("refreshButton").classList.remove("spin");
+      renderAll();
+    }
+  }
 }
 
-// 현재 시간부터 1시간 간격으로 12시간 예보 표시
-function renderHourlyForecast(hourly) {
-    const box = document.getElementById("hourlyForecast");
-    box.replaceChildren();
+function setStatus(text, bad) {
+  setText("liveStatus", text);
+  $("liveStatus").classList.toggle("offline", bad);
+  setText("callLink", bad ? "일부 오류" : "정상");
+}
 
-    // 한국 시간 기준 현재 날짜 및 시간 문자열
-    const nowKorea = new Intl.DateTimeFormat("sv-SE", {
-        timeZone: "Asia/Seoul",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        hourCycle: "h23"
-    }).format(new Date()).replace(" ", "T");
+async function loadForecast() {
+  const requestId = ++state.forecastRequest;
+  const coordinates = REGION_COORDINATES[regionOf(state.regionId)?.city_code];
+  if (!coordinates) return;
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  const params = {
+    latitude: coordinates[0], longitude: coordinates[1], timezone: "Asia/Seoul", forecast_days: 7,
+    current: "apparent_temperature,is_day",
+    hourly: "temperature_2m,precipitation_probability,weather_code",
+    daily: "temperature_2m_max,temperature_2m_min,weather_code,uv_index_max"
+  };
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`예보 서비스 오류 (${response.status})`);
+    const data = await response.json();
+    if (!data.daily || !data.hourly) throw new Error("예보 데이터가 없습니다.");
+    if (requestId !== state.forecastRequest) return;
+    state.forecast = data;
+  } catch (error) {
+    if (requestId !== state.forecastRequest) return;
+    console.error("날씨 예보 조회 실패:", error);
+    state.forecast = false;
+  }
+  renderAll();
+}
 
-    // 현재 시간 이상인 첫 예보 찾기
-    const startIndex = hourly.time.findIndex(
-        time => time >= nowKorea.slice(0, 13)
-    );
+// 한국 시간 기준 현재 시각에 해당하는 예보 위치
+function nowIndex() {
+  const korea = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23"
+  }).format(new Date()).replace(" ", "T");
+  return state.forecast ? state.forecast.hourly.time.findIndex((t) => t.slice(0, 13) === korea.slice(0, 13)) : -1;
+}
 
-    if (startIndex === -1) {
-        box.textContent = "표시할 시간별 예보가 없습니다.";
-        return;
+/* ---------- 화면 그리기 ---------- */
+
+function renderAll() {
+  for (const render of [renderNow, renderTempChart, renderLife, renderSideEvents, renderSideNews, renderGroups,
+    renderWeekly, renderHourly, renderNews, renderWeather, renderEvents]) {
+    try { render(); } catch (error) { console.error(`${render.name} 실패:`, error); }
+  }
+}
+
+function currentValues() {
+  const weather = forRegion(state.weather);
+  const air = forRegion(state.air);
+  const f = state.forecast;
+  const i = nowIndex();
+  return {
+    weather, air,
+    feels: f?.current?.apparent_temperature,
+    rain: i >= 0 ? f.hourly.precipitation_probability?.[i] : null,
+    uv: f?.daily?.uv_index_max?.[0],
+    max: f?.daily?.temperature_2m_max?.[0], min: f?.daily?.temperature_2m_min?.[0],
+    ms: weather && weather.wind_speed != null ? Number(weather.wind_speed) / 3.6 : null
+  };
+}
+
+function renderNow() {
+  const v = currentValues();
+  setText("nowTemp", v.weather ? `${num(v.weather.temperature)}°C` : "--");
+  setText("nowFeels", v.feels != null ? `체감 ${num(v.feels)}°C` : "");
+  setText("nowStatus", v.weather ? statusOf(v.weather) + (Number(v.weather.precipitation) > 0 ? ` · 강수 ${num(v.weather.precipitation)}mm` : "")
+    : state.weather.length || $("refreshButton").classList.contains("spin") ? "날씨를 불러오는 중입니다" : "날씨 정보가 없습니다");
+  setText("nowTime", v.weather ? `${formatTime(v.weather.observed_at, true)} ${state.usingModel ? "Open-Meteo 모델값" : "OpenWeather 관측"}` : "");
+
+  setText("chipHumidity", v.weather ? `${num(v.weather.humidity, 0)}%` : "-");
+  setText("chipUv", v.uv != null ? uvText(v.uv) : "-");
+  setText("chipPm25", v.air?.pm25_grade || "-");
+  setText("callRange", v.max != null ? `${num(v.max, 0)}° / ${num(v.min, 0)}°` : "-");
+  setText("callRain", v.rain != null ? `${v.rain}%` : "-");
+  setText("callWind", v.ms != null ? `${num(v.ms)}m/s` : "-");
+  setText("callWindText", v.ms != null ? windText(v.ms) : "");
+  setText("callDust", v.air?.pm10 != null ? `${num(v.air.pm10, 0)} ${v.air.pm10_grade || ""}` : "-");
+
+  // 야외활동 지수: 체감 20℃를 기준으로 추위·더위, 비, 바람, 먼지만큼 뺍니다.
+  const box = $("outdoorIndex");
+  if (v.weather) {
+    const t = v.feels ?? Number(v.weather.temperature);
+    const score = clamp(100 - Math.max(0, Math.abs(t - 20) - 4) * 2 - (v.rain || 0) * .4
+      - Math.max(0, (v.ms || 0) - 4) * 4 - Math.max(0, (v.air?.pm10 || 0) - 30) * .4);
+    box.replaceChildren("야외활동 지수 ", el("b", "", `${score} / 100 `), el("i", "", score >= 80 ? "쾌적" : score >= 60 ? "좋음" : score >= 40 ? "보통" : "주의"));
+  } else box.textContent = "야외활동 지수 -";
+
+  // 가운데 미니어처의 하늘
+  const stage = $("stage");
+  const sky = v.weather ? skyOf(v.weather.weather_code) : "partly";
+  stage.classList.toggle("night", state.forecast?.current?.is_day === 0);
+  if (stage.dataset.sky !== sky || !stage.dataset.ready) {
+    stage.dataset.sky = sky;
+    stage.dataset.ready = "1";
+    const drops = { rain: 34, thunder: 44, snow: 30 }[sky] || 0;
+    $("fall").replaceChildren(...Array.from({ length: drops }, (_, i) => {
+      const drop = el("i");
+      drop.style.left = `${(i * 37 + 7) % 100}%`;
+      drop.style.animationDelay = `${-((i * 29) % 50) / 14}s`;
+      return drop;
+    }));
+  }
+}
+
+function svg(tag, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(attributes).forEach(([k, v]) => node.setAttribute(k, v));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderTempChart() {
+  const box = $("tempChart");
+  if (!state.forecast) {
+    if (state.forecast === false) box.replaceChildren(el("p", "empty-state", "예보를 불러오지 못했습니다."));
+    return;
+  }
+  const values = state.forecast.hourly.temperature_2m.slice(0, 25).map(Number);
+  const W = 262, H = 162, L = 30, B = 20, T = 14;
+  let low = Math.floor(Math.min(...values) / 5) * 5, high = Math.ceil(Math.max(...values) / 5) * 5;
+  if (high - low < 10) high = low + 10;
+  const x = (i) => L + (i / 24) * (W - L - 6);
+  const y = (t) => T + (1 - (t - low) / (high - low)) * (H - T - B);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `오늘 기온 최저 ${num(Math.min(...values))}도, 최고 ${num(Math.max(...values))}도` });
+  const step = high - low > 20 ? 10 : 5;
+  for (let t = low; t <= high; t += step) {
+    root.append(svg("line", { x1: L, x2: W - 6, y1: y(t), y2: y(t), stroke: "#d5e3da", "stroke-width": 1, "stroke-dasharray": t === low ? "" : "3 3" }),
+      svg("text", { x: L - 6, y: y(t) + 3.5, "text-anchor": "end" }, `${t}°`));
+  }
+  for (let h = 4; h <= 24; h += 4) root.append(svg("text", { x: x(h), y: H - 4, "text-anchor": "middle" }, h));
+  let line = `M${x(0)} ${y(values[0])}`;
+  for (let i = 1; i < values.length; i++) {
+    const mid = (x(i - 1) + x(i)) / 2;
+    line += `C${mid} ${y(values[i - 1])} ${mid} ${y(values[i])} ${x(i)} ${y(values[i])}`;
+  }
+  const defs = svg("defs", {});
+  const fill = svg("linearGradient", { id: "g-fill", x1: 0, y1: 0, x2: 0, y2: 1 });
+  fill.append(svg("stop", { offset: 0, "stop-color": "#6fb184", "stop-opacity": .32 }), svg("stop", { offset: 1, "stop-color": "#6fb184", "stop-opacity": 0 }));
+  const stroke = svg("linearGradient", { id: "g-line", x1: 0, x2: 1, y1: 0, y2: 0 });
+  stroke.append(svg("stop", { offset: 0, "stop-color": "#6cabd8" }), svg("stop", { offset: .65, "stop-color": "#6fb184" }));
+  defs.append(fill, stroke);
+  root.append(defs, svg("path", { d: `${line}L${x(values.length - 1)} ${H - B}L${x(0)} ${H - B}Z`, fill: "url(#g-fill)", stroke: "none" }),
+    svg("path", { d: line, stroke: "url(#g-line)", "stroke-width": 2.4 }));
+  const i = nowIndex();
+  if (i >= 0 && i < values.length) {
+    const lx = Math.min(W - 24, Math.max(L + 18, x(i)));
+    root.append(svg("line", { x1: x(i), x2: x(i), y1: y(values[i]), y2: H - B, stroke: "#6fb184", "stroke-width": 1, "stroke-dasharray": "2 3" }),
+      svg("circle", { cx: x(i), cy: y(values[i]), r: 5, fill: "#6fb184", stroke: "#fff", "stroke-width": 2 }),
+      svg("text", { x: lx, y: Math.max(10, y(values[i]) - 11), "text-anchor": "middle", class: "now-label" }, `${num(values[i])}°`));
+  }
+  box.replaceChildren(root);
+}
+
+function ring(name, value, share, label, color) {
+  const root = svg("svg", { viewBox: "0 0 78 78", "aria-hidden": "true" });
+  const C = 2 * Math.PI * 35;
+  root.append(svg("circle", { cx: 39, cy: 39, r: 35 }),
+    svg("circle", { cx: 39, cy: 39, r: 35, "stroke-dasharray": `${Math.max(.001, share) * C} ${C}` }));
+  const node = el("div", "ring", root, el("div", "", name, el("b", "", value)), el("span", "", label));
+  root.style.color = color;
+  return node;
+}
+
+function renderLife() {
+  const v = currentValues();
+  const green = "#6fb184", amber = "#eda62f", red = "#d64f45";
+  const rings = [];
+  rings.push(v.uv != null ? ring("자외선", num(v.uv), Math.min(1, v.uv / 11), uvText(v.uv), v.uv < 3 ? green : v.uv < 6 ? amber : red)
+    : ring("자외선", "-", 0, "정보 없음", green));
+  if (v.weather) {
+    const t = v.feels ?? Number(v.weather.temperature);
+    const wash = clamp(100 - Math.max(0, v.weather.humidity - 40) * .9 - (v.rain || 0) * .5 - Math.max(0, 8 - t) * 1.5 - (Number(v.weather.precipitation) > 0 ? 40 : 0));
+    const heat = clamp((18 - t) / 30 * 100);
+    rings.push(ring("빨래", wash, wash / 100, wash >= 70 ? "좋음" : wash >= 40 ? "보통" : "비추천", wash >= 70 ? green : wash >= 40 ? amber : red),
+      ring("난방", heat, heat / 100, heat >= 60 ? "많이 필요" : heat >= 25 ? "필요" : "낮음", heat >= 60 ? red : heat >= 25 ? amber : green));
+  } else rings.push(ring("빨래", "-", 0, "정보 없음", green), ring("난방", "-", 0, "정보 없음", green));
+  $("lifeIndex").replaceChildren(...rings);
+}
+
+const isSevere = (event) => String(event.severity_level || "").includes("경보");
+const levelTag = (event) => el("span", isSevere(event) ? "tag" : "tag soft", `${event.event_type || "기상 위험"} ${event.severity_level || "주의"}`);
+
+function sortedEvents() {
+  return [...state.events].sort((a, b) => (String(b.region_id) === state.regionId) - (String(a.region_id) === state.regionId) || isSevere(b) - isSevere(a));
+}
+
+function thumb(item) {
+  const image = el("img");
+  image.src = `/images/${groupOf(item).image}.webp`;
+  image.alt = "";
+  return image;
+}
+
+function renderSideEvents() {
+  const events = sortedEvents();
+  $("bellCount").hidden = !events.length;
+  setText("bellCount", events.length > 99 ? "99+" : events.length);
+  $("bellButton").setAttribute("aria-label", `기상 위험 ${events.length}건 보기`);
+  const nodes = [];
+  if (events.length) {
+    const [first, ...rest] = events;
+    const main = el("button", "alert-main", el("strong", "", `${nameOf(first)} ${first.event_type || "기상 위험"} 감지`),
+      el("span", "fine", first.description || ""), levelTag(first));
+    main.addEventListener("click", () => switchView("events"));
+    nodes.push(main);
+    rest.slice(0, 1).forEach((event) => {
+      const row = el("button", "row", thumb(event), el("span", "", `${nameOf(event)} ${event.event_type}, ${event.description || ""}`));
+      row.addEventListener("click", () => switchView("events"));
+      nodes.push(row);
+    });
+  } else {
+    const known = state.weather.length && !state.usingModel;
+    nodes.push(el("div", "alert-main", el("strong", "", known ? "감지된 기상 위험이 없습니다" : "기상 위험을 확인하지 못했습니다"),
+      el("span", "fine", known ? "전국 17개 시·도 관측값 기준" : "관측 데이터가 들어오면 표시합니다."), el("span", known ? "tag ok" : "tag soft", known ? "양호" : "대기")));
+  }
+  $("sidebarEvents").replaceChildren(...nodes);
+}
+
+function sortedNews() {
+  const time = (a) => parseTime(a.created_at)?.getTime() || 0;
+  return [...state.news].sort((a, b) => time(b) - time(a));
+}
+
+function renderSideNews() {
+  const rows = sortedNews().slice(0, 2).map((article) => {
+    const row = el("button", "row", thumb(article), el("span", "", article.news_title || "날씨 뉴스"));
+    row.addEventListener("click", () => openArticle(article));
+    return row;
+  });
+  $("sidebarNews").replaceChildren(...(rows.length ? rows : [el("p", "empty-state", "아직 뉴스가 없습니다. 위의 ‘AI 뉴스 생성’을 누르면 선택한 지역의 뉴스를 만듭니다.")]));
+}
+
+function renderGroups() {
+  $("groupGrid").replaceChildren(...GROUPS.map((group) => {
+    const items = state.weather.filter((w) => group.codes.includes(codeOf(w)));
+    const temps = items.map((i) => Number(i.temperature)).filter(Number.isFinite);
+    const event = sortedEvents().find((e) => group.codes.includes(codeOf(e)));
+    const counts = {};
+    items.forEach((i) => { const s = statusOf(i); counts[s] = (counts[s] || 0) + 1; });
+    const common = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+    const image = el("img"); image.src = `/images/${group.image}.webp`; image.alt = "";
+    const value = el("b", "", temps.length ? `${num(temps.reduce((a, b) => a + b, 0) / temps.length)}°C ` : "- ",
+      temps.length > 1 ? el("small", "", "평균") : null);
+    const card = el("button", "group", image, el("strong", "", group.name),
+      el("span", "", value, el("span", "", event ? `${nameOf(event)} ${event.event_type} ${event.severity_level || ""}` : common ? (items.length > 1 ? `대체로 ${common}` : common) : "날씨 정보 없음")));
+    card.style.setProperty("--tone", group.tone);
+    card.classList.toggle("on", group.codes.includes(regionOf(state.regionId)?.city_code));
+    card.addEventListener("click", () => { state.group = group.key; switchView("weather"); });
+    return card;
+  }));
+}
+
+function renderWeekly() {
+  const box = $("weeklyForecast");
+  if (!state.forecast) {
+    if (state.forecast === false) box.replaceChildren(el("p", "empty-state", "요일별 예보를 불러오지 못했습니다."));
+    return;
+  }
+  const d = state.forecast.daily;
+  const low = Math.min(...d.temperature_2m_min), high = Math.max(...d.temperature_2m_max), span = high - low || 1;
+  box.replaceChildren(...d.time.map((day, i) => {
+    const min = d.temperature_2m_min[i], max = d.temperature_2m_max[i];
+    const left = (min - low) / span * 100, width = Math.max(3, (max - min) / span * 100);
+    const fill = el("i");
+    fill.style.left = `${left}%`; fill.style.width = `${width}%`;
+    fill.style.setProperty("--bw", `${10000 / width}%`);
+    fill.style.setProperty("--bx", `${width >= 99.9 ? 0 : left / (100 - width) * 100}%`);
+    const name = i === 0 ? "오늘" : `${WEEKDAYS[new Date(`${day}T12:00:00`).getDay()]}요일`;
+    return el("div", "day", el("b", "", name), weatherIcon(d.weather_code[i]), el("span", "", `${num(min, 0)}°`), el("div", "bar", fill), el("span", "", `${num(max, 0)}°`));
+  }));
+}
+
+function renderHourly() {
+  const box = $("hourlyForecast");
+  const start = nowIndex();
+  if (start < 0) {
+    if (state.forecast !== null) box.replaceChildren(el("p", "empty-state", "시간별 예보를 불러오지 못했습니다."));
+    return;
+  }
+  const h = state.forecast.hourly;
+  box.replaceChildren(...h.time.slice(start, start + 12).map((time, n) => {
+    const i = start + n;
+    return el("div", "hour", n === 0 ? "지금" : `${Number(time.slice(11, 13))}시`, weatherIcon(h.weather_code[i]),
+      el("b", "", `${num(h.temperature_2m[i], 0)}°`), `비 ${h.precipitation_probability[i] ?? "-"}%`);
+  }));
+}
+
+function renderNews() {
+  const word = state.search.toLowerCase();
+  const news = sortedNews().filter((a) => !word || `${nameOf(a)} ${a.news_title} ${a.news_content}`.toLowerCase().includes(word));
+  $("clearSearch").hidden = !word;
+  setText("newsNote", word ? `‘${state.search}’ 검색 결과 ${news.length}건` : "");
+  if (!news.length) {
+    $("newsList").replaceChildren(el("p", "empty-state", word ? "검색한 내용과 맞는 뉴스가 없습니다." : "아직 만든 뉴스가 없습니다. 지역을 고르고 ‘AI 뉴스 생성’을 눌러 보세요."));
+    return;
+  }
+  $("newsList").replaceChildren(...news.map((article) => {
+    const card = el("button", "card news-card", el("span", "tag blue", nameOf(article)), el("strong", "", article.news_title || "제목 없는 뉴스"),
+      el("p", "", String(article.news_content || "").replace(/^\[AI[^\]]*\]\s*/, "").replace(/\s+/g, " ").slice(0, 180)),
+      el("span", "fine", formatTime(article.created_at)));
+    card.addEventListener("click", () => openArticle(article));
+    return card;
+  }));
+}
+
+function renderWeather() {
+  $("groupFilter").replaceChildren(...[{ key: "", name: "전체" }, ...GROUPS].map((group) => {
+    const button = el("button", state.group === group.key ? "active" : "", group.name);
+    button.setAttribute("aria-pressed", String(state.group === group.key));
+    button.addEventListener("click", () => { state.group = group.key; renderWeather(); });
+    return button;
+  }));
+  const items = state.weather.filter((w) => !state.group || groupOf(w).key === state.group);
+  if (!items.length) { $("weatherGrid").replaceChildren(el("p", "empty-state", "날씨 정보가 없습니다.")); return; }
+  $("weatherGrid").replaceChildren(...items.map((item) => {
+    const air = state.air.find((a) => String(a.region_id) === String(item.region_id));
+    const list = el("dl");
+    [["습도", `${num(item.humidity, 0)}%`], ["바람", `${num(Number(item.wind_speed) / 3.6)}m/s`], ["강수", `${num(item.precipitation)}mm`],
+      ["미세먼지", air?.pm10 != null ? `${num(air.pm10, 0)} ${air.pm10_grade}` : "-"], ["초미세먼지", air?.pm25 != null ? `${num(air.pm25, 0)} ${air.pm25_grade}` : "-"]]
+      .forEach(([k, v]) => list.append(el("dt", "", k), el("dd", "", v)));
+    const card = el("button", "card weather-card", el("header", "", nameOf(item), weatherIcon(item.weather_code)),
+      el("p", "big", `${num(item.temperature)}° `, el("small", "", statusOf(item))), list);
+    card.classList.toggle("on", String(item.region_id) === state.regionId);
+    card.addEventListener("click", () => { selectRegion(item.region_id); switchView("home"); });
+    return card;
+  }));
+}
+
+function renderEvents() {
+  const events = sortedEvents();
+  const severe = events.filter(isSevere).length;
+  $("riskSummary").replaceChildren(...[["전체 위험", events.length], ["경보 수준", severe], ["주의 수준", events.length - severe]]
+    .map(([label, count]) => el("div", "card", label, el("strong", "", count))));
+  $("eventsList").replaceChildren(...(events.length
+    ? events.map((e) => el("article", "card", levelTag(e), el("h3", "", nameOf(e)), el("p", "fine", e.description || "상세 정보가 없습니다.")))
+    : [el("p", "card empty-state", state.usingModel || !state.weather.length ? "관측 데이터를 받지 못해 기상 위험을 확인하지 못했습니다." : "감지된 기상 위험이 없습니다.")]));
+}
+
+/* ---------- 동작 ---------- */
+
+function openArticle(article) {
+  setText("articleTitle", article.news_title || "날씨 뉴스");
+  setText("articleMeta", `${nameOf(article)} · ${formatTime(article.created_at)}`);
+  setText("articleBody", article.news_content || "");
+  $("articleModal").showModal();
+}
+
+function selectRegion(id) {
+  state.regionId = String(id);
+  $("regionSelect").value = state.regionId;
+  try { localStorage.setItem("region", state.regionId); } catch { /* 저장하지 못해도 동작에는 문제가 없습니다. */ }
+  state.forecast = null;
+  renderAll();
+  loadForecast();
+  if (state.view === "climate") loadClimate();
+}
+
+function switchView(view) {
+  state.view = view;
+  showNotice("");
+  document.querySelectorAll(".view").forEach((node) => node.classList.toggle("hidden", node.id !== `${view}View`));
+  document.querySelectorAll(".nav-link").forEach((button) => {
+    const active = button.dataset.view === view;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+  });
+  renderWeather();
+  window.scrollTo({ top: 0, behavior: "instant" });
+  if (view === "climate") loadClimate();
+}
+
+function search(event) {
+  event.preventDefault();
+  const input = $("searchInput");
+  const word = input.value.trim();
+  const region = state.regions.find((r) => r.region_name === word);
+  if (region) {
+    state.search = "";
+    input.value = "";
+    selectRegion(region.region_id);
+    switchView("home");
+    return;
+  }
+  state.search = word;
+  if (state.view !== "home") switchView("home");
+  renderNews();
+  if (word) $("newsSection").scrollIntoView();
+}
+
+async function generateNews() {
+  const region = regionOf(state.regionId);
+  if (!region) return;
+  const button = $("generateNewsButton");
+  button.disabled = true;
+  button.textContent = "뉴스 만드는 중…";
+  showError("");
+  showNotice("");
+  try {
+    const result = [].concat(await apiRequest(`/weather-news/generate/${region.region_id}`, { method: "POST" }));
+    const made = result.filter((a) => a.created_at).map((a) => ({ region_id: region.region_id, ...a }));
+    state.created = made.concat(state.created.filter((a) => !made.some((b) => String(b.id) === String(a.id))));
+    await refreshData();
+    showNotice(result[0]?.already_exists ? `${region.region_name} 뉴스는 이미 만들어져 있습니다. 최신 뉴스에서 확인하세요.` : `${region.region_name} 날씨 뉴스를 만들었습니다.`);
+    const article = made[0] || result[0];
+    if (article?.news_content) openArticle({ region_name: region.region_name, ...article });
+  } catch (error) {
+    showError(`뉴스를 만들지 못했습니다. ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "+ AI 뉴스 생성";
+  }
+}
+
+async function analyzeWeatherRisk() {
+  const button = $("analyzeWeatherButton");
+  button.disabled = true;
+  button.textContent = "분석 중…";
+  try {
+    await apiRequest("/weather/analyze", { method: "POST" });
+    await refreshData();
+    showNotice("기상 위험을 다시 분석했습니다.");
+  } catch (error) {
+    showError(`기상 위험 분석에 실패했습니다. ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "다시 분석";
+  }
+}
+
+async function loadClimate() {
+  const requestId = ++state.climateRequest;
+  if (!state.regionId) return;
+  setText("climateSummary", "기후 데이터를 불러오는 중입니다.");
+  try {
+    const data = await apiRequest(`/climate/analysis/${state.regionId}`);
+    if (requestId !== state.climateRequest) return;
+    const settings = {
+      temperature: ["avgTemperature", "연평균 기온 (℃)", "line"],
+      rainfall: ["rainfall", "연간 강수량 (mm)", "bar"],
+      heatwave: ["heatwaveDays", "폭염일수 (일)", "bar"]
+    };
+    const [field, label, type] = settings[$("chartSelect").value];
+    const years = Array.isArray(data.years) ? data.years : [];
+    if (!years.length) throw new Error("분석할 수 있는 기후 데이터가 없습니다.");
+    if (typeof Chart === "undefined") throw new Error("그래프 도구를 불러오지 못했습니다. 인터넷 연결을 확인하세요.");
+    setText("climateSummary", `${data.region || regionOf(state.regionId)?.region_name} · ${data.period || "연도별 분석"} · ${label}`);
+    state.chart?.destroy();
+    const axis = { ticks: { color: "#5d7267" }, grid: { color: "rgba(31,70,52,.08)" } };
+    state.chart = new Chart($("weatherChart"), {
+      type,
+      data: { labels: years.map((y) => String(y.year)), datasets: [{
+        label, data: years.map((y) => (y[field] == null ? null : Number(y[field]))),
+        borderColor: "#6fb184", backgroundColor: type === "bar" ? "#8cc79d" : "rgba(111,177,132,.2)",
+        pointBackgroundColor: "#1f4634", borderWidth: type === "bar" ? 0 : 3, borderRadius: 8, maxBarThickness: 46, tension: .35, fill: type === "line"
+      }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ...axis, grid: { display: false } }, y: axis } }
+    });
+  } catch (error) {
+    if (requestId === state.climateRequest) {
+      state.chart?.destroy();
+      state.chart = null;
+      setText("climateSummary", `기후 분석 오류: ${error.message}`);
     }
+  }
+}
 
-    const endIndex = Math.min(startIndex + 12, hourly.time.length);
-
-    for (let i = startIndex; i < endIndex; i++) {
-        const card = document.createElement("div");
-        card.className = "forecast-card";
-
-        const time = document.createElement("strong");
-        time.textContent = `${hourly.time[i].slice(11, 13)}시`;
-
-        const icon = document.createElement("div");
-        icon.className = "forecast-icon";
-        icon.textContent = getWeatherIcon(hourly.weather_code[i]);
-
-        const temperature = document.createElement("span");
-        temperature.textContent = `${hourly.temperature_2m[i]}℃`;
-
-        const rain = document.createElement("small");
-        rain.textContent =
-            `강수확률 ${hourly.precipitation_probability[i] ?? "-"}%`;
-
-        card.append(time, icon, temperature, rain);
-        box.appendChild(card);
-    }
+function initialize() {
+  document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
+    if (button.dataset.view === "weather") state.group = "";
+    switchView(button.dataset.view);
+  }));
+  $("regionSelect").addEventListener("change", (event) => selectRegion(event.target.value));
+  $("chartSelect").addEventListener("change", loadClimate);
+  $("refreshButton").addEventListener("click", refreshData);
+  $("bellButton").addEventListener("click", () => switchView("events"));
+  $("generateNewsButton").addEventListener("click", generateNews);
+  $("analyzeWeatherButton").addEventListener("click", analyzeWeatherRisk);
+  $("searchForm").addEventListener("submit", search);
+  $("clearSearch").addEventListener("click", () => { state.search = ""; $("searchInput").value = ""; renderNews(); });
+  $("closeModalButton").addEventListener("click", () => $("articleModal").close());
+  $("articleModal").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
+  switchView("home");
+  refreshData();
+  // 5분마다 최신 자료로 갱신합니다.
+  setInterval(refreshData, 5 * 60 * 1000);
 }
 
 document.addEventListener("DOMContentLoaded", initialize);
-
-
-
-// 5분마다 최신 날씨 및 대기질 데이터 조회
-
-setInterval(() => {
-
-    refreshData();
-
-}, 5 * 60 * 1000);

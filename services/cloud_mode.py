@@ -46,7 +46,7 @@ def _fetch(region, key):
     from services.weather import status
     lat, lon = COORDS[region['city_code']]
     try:
-        response = httpx.get('https://api.openweathermap.org/data/2.5/weather', timeout=15,
+        response = httpx.get('https://api.openweathermap.org/data/2.5/weather', timeout=8,
                              params={'lat': lat, 'lon': lon, 'appid': key, 'units': 'metric', 'lang': 'kr'})
         if response.status_code != 200:
             return response.status_code
@@ -69,7 +69,7 @@ def observations():
     with _weather_lock:
         if _weather['at'] is not None and time.monotonic() - _weather['at'] < WEATHER_SECONDS:
             return [dict(r) for r in _weather['rows']]
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=17) as pool:
             results = list(pool.map(lambda r: _fetch(r, key), regions()))
         rows = [r for r in results if isinstance(r, dict)]
         if not rows:
