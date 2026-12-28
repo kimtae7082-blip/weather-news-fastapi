@@ -286,7 +286,7 @@ function currentValues() {
 
 function renderNow() {
   const v = currentValues();
-  setText("nowTemp", v.weather ? `${num(v.weather.temperature)}°C` : "--");
+  countTo($("nowTemp"), v.weather ? Number(v.weather.temperature) : null);
   setText("nowFeels", v.feels != null ? `체감 ${num(v.feels)}°C` : "");
   setText("nowStatus", v.weather ? statusOf(v.weather) + (Number(v.weather.precipitation) > 0 ? ` · 강수 ${num(v.weather.precipitation)}mm` : "")
     : state.weather.length || $("refreshButton").classList.contains("spin") ? "날씨를 불러오는 중입니다" : "날씨 정보가 없습니다");
@@ -310,14 +310,18 @@ function renderNow() {
     box.replaceChildren("야외활동 지수 ", el("b", "", `${score} / 100 `), el("i", "", score >= 80 ? "쾌적" : score >= 60 ? "좋음" : score >= 40 ? "보통" : "주의"));
   } else box.textContent = "야외활동 지수 -";
 
-  // 가운데 미니어처의 하늘
+  // 가운데 미니어처의 하늘과 바람
   const stage = $("stage");
+  if (v.ms != null) {
+    stage.style.setProperty("--spin", `${Math.min(16, Math.max(1.4, 16 / (v.ms + .6))).toFixed(1)}s`);
+    stage.style.setProperty("--drift", `${Math.min(16, Math.max(5, 16 - v.ms)).toFixed(1)}s`);
+  }
   const sky = v.weather ? skyOf(v.weather.weather_code) : "partly";
   stage.classList.toggle("night", state.forecast?.current?.is_day === 0);
   if (stage.dataset.sky !== sky || !stage.dataset.ready) {
     stage.dataset.sky = sky;
     stage.dataset.ready = "1";
-    const drops = { rain: 34, thunder: 44, snow: 30 }[sky] || 0;
+    const drops = { rain: 60, thunder: 80, snow: 46 }[sky] || 0;
     $("fall").replaceChildren(...Array.from({ length: drops }, (_, i) => {
       const drop = el("i");
       drop.style.left = `${(i * 37 + 7) % 100}%`;
@@ -365,18 +369,23 @@ function renderTempChart() {
   const stroke = svg("linearGradient", { id: "g-line", x1: 0, x2: 1, y1: 0, y2: 0 });
   stroke.append(svg("stop", { offset: 0, "stop-color": "#6cabd8" }), svg("stop", { offset: .65, "stop-color": "#6fb184" }));
   defs.append(fill, stroke);
-  root.append(defs, svg("path", { d: `${line}L${x(values.length - 1)} ${H - B}L${x(0)} ${H - B}Z`, fill: "url(#g-fill)", stroke: "none" }),
-    svg("path", { d: line, stroke: "url(#g-line)", "stroke-width": 2.4 }));
+  // 지역이 바뀌었을 때만 선을 다시 그리는 효과를 줍니다.
+  if (box.dataset.region !== state.regionId) root.classList.add("draw");
+  box.dataset.region = state.regionId;
+  root.append(defs, svg("path", { d: `${line}L${x(values.length - 1)} ${H - B}L${x(0)} ${H - B}Z`, fill: "url(#g-fill)", stroke: "none", class: "chart-fill" }),
+    svg("path", { d: line, stroke: "url(#g-line)", "stroke-width": 2.4, pathLength: 1, class: "chart-line" }));
   const i = nowIndex();
   if (i >= 0 && i < values.length) {
     const lx = Math.min(W - 24, Math.max(L + 18, x(i)));
     root.append(svg("line", { x1: x(i), x2: x(i), y1: y(values[i]), y2: H - B, stroke: "#6fb184", "stroke-width": 1, "stroke-dasharray": "2 3" }),
+      svg("circle", { cx: x(i), cy: y(values[i]), r: 5, class: "now-pulse" }),
       svg("circle", { cx: x(i), cy: y(values[i]), r: 5, fill: "#6fb184", stroke: "#fff", "stroke-width": 2 }),
       svg("text", { x: lx, y: Math.max(10, y(values[i]) - 11), "text-anchor": "middle", class: "now-label" }, `${num(values[i])}°`));
   }
   box.replaceChildren(root);
 }
 
+const ringShares = {};
 function ring(name, value, share, label, color) {
   const root = svg("svg", { viewBox: "0 0 78 78", "aria-hidden": "true" });
   const C = 2 * Math.PI * 35;
@@ -384,6 +393,12 @@ function ring(name, value, share, label, color) {
     svg("circle", { cx: 39, cy: 39, r: 35, "stroke-dasharray": `${Math.max(.001, share) * C} ${C}` }));
   const node = el("div", "ring", root, el("div", "", name, el("b", "", value)), el("span", "", label));
   root.style.color = color;
+  const before = ringShares[name] || 0;
+  if (before !== share && !isStill()) {
+    root.lastChild.animate([{ strokeDasharray: `${Math.max(.001, before) * C} ${C}` }, { strokeDasharray: `${Math.max(.001, share) * C} ${C}` }],
+      { duration: 900, easing: "cubic-bezier(.2,.8,.3,1)" });
+  }
+  ringShares[name] = share;
   return node;
 }
 
@@ -419,6 +434,12 @@ function thumb(item) {
 
 function renderSideEvents() {
   const events = sortedEvents();
+  if (events.length > Number($("bellButton").dataset.count || 0)) {
+    $("bellButton").classList.remove("ring-now");
+    void $("bellButton").offsetWidth;
+    $("bellButton").classList.add("ring-now");
+  }
+  $("bellButton").dataset.count = events.length;
   $("bellCount").hidden = !events.length;
   setText("bellCount", events.length > 99 ? "99+" : events.length);
   $("bellButton").setAttribute("aria-label", `기상 위험 ${events.length}건 보기`);
@@ -560,6 +581,102 @@ function renderEvents() {
   $("eventsList").replaceChildren(...(events.length
     ? events.map((e) => el("article", "card", levelTag(e), el("h3", "", nameOf(e)), el("p", "fine", e.description || "상세 정보가 없습니다.")))
     : [el("p", "card empty-state", state.usingModel || !state.weather.length ? "관측 데이터를 받지 못해 기상 위험을 확인하지 못했습니다." : "감지된 기상 위험이 없습니다.")]));
+}
+
+/* ---------- 움직임 ---------- */
+
+const isStill = () => document.documentElement.classList.contains("still");
+
+// 숫자가 이전 값에서 새 값으로 부드럽게 바뀝니다.
+function countTo(node, value) {
+  const target = value === null || !Number.isFinite(value) ? null : value;
+  if (node.target === target && node.target !== undefined) return;
+  const from = Number.isFinite(node.target) ? node.target : 0;
+  node.target = target;
+  cancelAnimationFrame(node.frame);
+  const show = (n) => { node.textContent = `${num(n)}°C`; };
+  if (target === null) { node.textContent = "--"; return; }
+  if (isStill() || document.hidden) { show(target); return; }
+  const start = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, Math.max(0, (now - start) / 800));
+    show(p === 1 ? target : from + (target - from) * (1 - (1 - p) ** 3));
+    if (p < 1) node.frame = requestAnimationFrame(step);
+  };
+  node.frame = requestAnimationFrame(step);
+}
+
+// 도로 위 지점 (그림 너비를 100으로 본 가로·세로 위치): 도로 끝 → 다리 → 반대쪽 끝
+const LANES = [[[20.59, 36.18], [43.41, 48.61], [44.71, 49.32], [57.23, 56.13], [58.53, 56.84], [70.13, 63.16]], [[22.05, 35.39], [44.87, 47.81], [46.17, 48.52], [58.69, 55.34], [59.99, 56.05], [71.59, 62.36]]];
+const TURBINES = [[87.54, 35.11, 12.6], [86.24, 42.76, 10.9], [77.9, 41.41, 9.9]];
+let carMotions = [];
+
+function buildScene() {
+  $("turbines").replaceChildren(...TURBINES.map(([x, y, size]) => {
+    const root = svg("svg", { class: "turbine", viewBox: "-50 -50 100 100" });
+    const blades = svg("g", {});
+    [0, 120, 240].forEach((angle) => blades.append(svg("path", { d: "M-1 0C-6-10-4-32 0-48C2-32 2.500-10 1.500 0Z", transform: `rotate(${angle})` })));
+    blades.append(svg("circle", { r: 4.5 }));
+    root.append(blades);
+    Object.assign(root.style, { left: `${x}cqw`, top: `${y}cqw`, width: `${size}cqw`, height: `${size}cqw` });
+    return root;
+  }));
+
+  const cars = [[0, 0, 15, 0], [0, 2, 15, .55], [1, 1, 18, .2], [1, 3, 18, .72]]; // 차선, 색, 한 번 지나는 시간(초), 출발 위치
+  carMotions = cars.map(([lane, color, seconds, offset]) => {
+    const car = el("i", "car");
+    car.style.backgroundPosition = `${color * 100 / 3}% 0`;
+    $("cars").append(car);
+    const points = lane ? [...LANES[1]].reverse() : LANES[0];
+    const steps = points.map((p, i) => (i ? Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0));
+    const total = steps.reduce((a, b) => a + b, 0);
+    let walked = 0;
+    const frames = points.map(([x, y], i) => { walked += steps[i]; return { offset: walked / total, transform: `translate(${x}cqw, ${y}cqw)` }; });
+    car.animate([{ opacity: 0 }, { opacity: 1, offset: .04 }, { opacity: 1, offset: .96 }, { opacity: 0 }], { duration: seconds * 1000, delay: -offset * seconds * 1000, iterations: Infinity });
+    return car.animate(frames, { duration: seconds * 1000, delay: -offset * seconds * 1000, iterations: Infinity });
+  }).flatMap((motion) => motion.effect.target.getAnimations());
+
+  // 미니어처가 화면 밖에 있으면 쉬게 합니다.
+  const stage = $("stage");
+  new IntersectionObserver(([entry]) => { stage.classList.toggle("away", !entry.isIntersecting); syncCars(); }).observe(stage);
+
+  if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    stage.addEventListener("pointermove", (event) => {
+      if (isStill()) return;
+      const box = stage.getBoundingClientRect();
+      stage.style.setProperty("--mx", ((event.clientX - box.left) / box.width * 2 - 1).toFixed(2));
+      stage.style.setProperty("--my", ((event.clientY - box.top) / box.height * 2 - 1).toFixed(2));
+    });
+    stage.addEventListener("pointerleave", () => { stage.style.setProperty("--mx", 0); stage.style.setProperty("--my", 0); });
+  }
+}
+
+function syncCars() {
+  const stop = isStill() || $("stage").classList.contains("away");
+  carMotions.forEach((motion) => (stop ? motion.pause() : motion.play()));
+}
+
+function setStill(still) {
+  document.documentElement.classList.toggle("still", still);
+  const button = $("motionButton");
+  button.setAttribute("aria-label", still ? "움직임 켜기" : "움직임 끄기");
+  button.title = still ? "움직임 켜기" : "움직임 끄기";
+  button.querySelector("use").setAttribute("href", still ? "#i-play" : "#i-pause");
+  if (still) { $("stage").style.removeProperty("--mx"); $("stage").style.removeProperty("--my"); }
+  syncCars();
+}
+
+function startMotion() {
+  let saved = null;
+  try { saved = localStorage.getItem("motion"); } catch { /* 저장소를 쓸 수 없는 브라우저 */ }
+  buildScene();
+  // 직접 고른 적이 없으면 컴퓨터의 '애니메이션 줄이기' 설정을 따릅니다.
+  setStill(saved ? saved === "off" : matchMedia("(prefers-reduced-motion: reduce)").matches);
+  $("motionButton").addEventListener("click", () => {
+    const still = !isStill();
+    setStill(still);
+    try { localStorage.setItem("motion", still ? "off" : "on"); } catch { /* 저장하지 못해도 동작합니다. */ }
+  });
 }
 
 /* ---------- 동작 ---------- */
@@ -705,6 +822,7 @@ function initialize() {
   $("clearSearch").addEventListener("click", () => { state.search = ""; $("searchInput").value = ""; renderNews(); });
   $("closeModalButton").addEventListener("click", () => $("articleModal").close());
   $("articleModal").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
+  startMotion();
   switchView("home");
   refreshData();
   // 5분마다 최신 자료로 갱신합니다.

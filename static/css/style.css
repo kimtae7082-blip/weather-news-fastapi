@@ -56,7 +56,7 @@ symbol#i-dust path { stroke-width: 2.6; }
 .rail button:hover { background: #fff; color: var(--ink); }
 .rail .active { background: var(--green); color: #fff; box-shadow: 0 6px 14px rgba(111, 177, 132, .4); }
 .rail .active:hover { background: var(--green); color: #fff; }
-.rail-refresh { margin-top: auto; }
+.rail-motion { margin-top: auto; }
 .rail-refresh.spin svg { animation: spin 1s linear infinite; }
 
 /* ---------- 위쪽 메뉴 ---------- */
@@ -118,12 +118,16 @@ h2 small { font-weight: 400; font-size: 12px; color: var(--muted); }
 
 /* 3D 미니어처: 그림과 날씨 효과는 % 위치라 화면 크기에 맞춰 함께 움직입니다. */
 .stage { position: relative; aspect-ratio: 1.2; width: 100%; max-width: 760px; justify-self: center; }
-.scene { position: absolute; left: 4%; top: 10%; width: 92%; height: auto; filter: drop-shadow(0 26px 22px rgba(52, 88, 66, .22)); }
+.world { position: absolute; left: 4%; top: 10%; width: 92%; aspect-ratio: 1304 / 1059; container-type: inline-size; }
+.scene, .scene-front { position: absolute; inset: 0; width: 100%; height: auto; }
+.scene { filter: drop-shadow(0 26px 22px rgba(52, 88, 66, .22)); }
 .sky { position: absolute; opacity: 0; transition: opacity .6s; pointer-events: none; }
-.sky-sun { width: 17%; right: 14%; top: 5%; filter: drop-shadow(0 0 22px rgba(255, 190, 60, .55)); }
+.sky-sun { width: 17%; aspect-ratio: 1; right: 14%; top: 5%; }
+.sky-sun::before { content: ""; position: absolute; inset: -25%; border-radius: 50%; background: radial-gradient(circle, rgba(255, 196, 70, .5), transparent 65%); animation: glow 4s ease-in-out infinite alternate; }
+.sky-sun img { position: absolute; inset: 0; width: 100%; } .sky-sun img:first-child { animation: spin 45s linear infinite; }
 .sky-moon { width: 11%; right: 17%; top: 8%; filter: drop-shadow(0 0 20px rgba(255, 240, 190, .8)); }
-.sky.c1 { width: 19%; left: 26%; top: 23%; animation: drift 9s ease-in-out infinite alternate; }
-.sky.c2 { width: 14%; right: 24%; top: 17%; animation: drift 12s ease-in-out infinite alternate-reverse; }
+.sky.c1 { width: 19%; left: 26%; top: 23%; animation: drift var(--drift, 11s) ease-in-out infinite alternate; }
+.sky.c2 { width: 14%; right: 24%; top: 17%; animation: drift calc(var(--drift, 11s) * 1.35) ease-in-out infinite alternate-reverse; }
 .stage[data-sky="clear"]:not(.night) .sky-sun, .stage[data-sky="partly"]:not(.night) .sky-sun,
 .stage[data-sky="clear"].night .sky-moon, .stage[data-sky="partly"].night .sky-moon,
 .stage[data-sky="partly"] .sky-cloud, .stage[data-sky="cloudy"] .sky-cloud, .stage[data-sky="fog"] .sky-cloud, .stage[data-sky="snow"] .sky-cloud,
@@ -133,13 +137,18 @@ h2 small { font-weight: 400; font-size: 12px; color: var(--muted); }
 .stage[data-sky="rain"] .scene, .stage[data-sky="thunder"] .scene { filter: saturate(.8) brightness(.95) drop-shadow(0 26px 22px rgba(52, 88, 66, .25)); }
 .stage[data-sky="fog"] .scene { filter: saturate(.55) brightness(1.08) opacity(.85); }
 .stage[data-sky="snow"] .scene { filter: saturate(.55) brightness(1.1) drop-shadow(0 26px 22px rgba(52, 88, 66, .2)); }
+/* 앞쪽 건물·나무 조각도 배경과 같은 색감으로 맞춥니다. */
+.stage[data-sky="rain"] .scene-front, .stage[data-sky="thunder"] .scene-front { filter: saturate(.8) brightness(.95); }
+.stage[data-sky="fog"] .scene-front { filter: saturate(.55) brightness(1.08) opacity(.85); }
+.stage[data-sky="snow"] .scene-front { filter: saturate(.55) brightness(1.1); }
+.stage.night .scene-front, .stage.night .car, .stage.night .turbine { filter: saturate(.8) brightness(.82) hue-rotate(8deg); }
 .stage.night .scene { filter: saturate(.8) brightness(.82) hue-rotate(8deg) drop-shadow(0 26px 22px rgba(30, 55, 70, .3)); }
-.fall { position: absolute; left: 21%; right: 18%; top: 34%; height: 34%; overflow: hidden; pointer-events: none; }
-.fall i { position: absolute; top: -12px; width: 2px; height: 11px; border-radius: 2px; background: #6ea9d8; opacity: .8; animation: fall 1s linear infinite; }
-.stage[data-sky="snow"] .fall i { width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 3px rgba(70, 110, 150, .5); animation-duration: 3.500s; }
+.fall { position: absolute; left: 21%; right: 18%; top: 34%; height: 40%; overflow: hidden; pointer-events: none; container-type: size; mask-image: linear-gradient(#000 70%, transparent); }
+.fall i { position: absolute; top: -18px; width: 2.500px; height: 16px; border-radius: 2px; background: linear-gradient(rgba(255, 255, 255, .2), #e4f3ff 60%, #8cc4ee); rotate: 5deg; animation: fall .75s linear infinite; }
+.stage[data-sky="snow"] .fall i { width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 3px rgba(70, 110, 150, .5); animation-duration: 3.800s; }
 .leads { position: absolute; inset: 0; width: 100%; height: 100%; }
 .leads path { stroke: #fff; stroke-width: 1.500px; vector-effect: non-scaling-stroke; filter: drop-shadow(0 1px 1px rgba(31, 70, 52, .3)); }
-.call { position: absolute; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 9px; border-radius: 11px; background: rgba(255, 255, 255, .88); box-shadow: 0 6px 18px rgba(31, 70, 52, .13); font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap; }
+.call { position: absolute; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 9px; border-radius: 11px; background: rgba(255, 255, 255, .95); box-shadow: 0 6px 18px rgba(31, 70, 52, .13); font-size: 12px; line-height: 1.35; color: var(--muted); white-space: nowrap; }
 .call svg { width: 21px; height: 21px; flex: none; } .call b { color: var(--ink); font-size: 13px; } .call span > b:last-child { display: block; }
 .call-a { left: 15%; top: 4%; } .call-b { left: 0; top: 18%; } .call-c { right: 0; top: 21%; } .call-d { left: 5%; bottom: 7%; } .call-e { right: 5%; bottom: 7%; }
 
@@ -207,8 +216,70 @@ button.row:hover span, .news-card:hover strong { text-decoration: underline; tex
 .modal-close { position: absolute; right: 18px; top: 18px; width: 36px; height: 36px; border-radius: 50%; background: var(--mint); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes drift { to { transform: translateX(14px); } }
-@keyframes fall { to { transform: translate(-22px, 320px); } }
+@keyframes drift { from { transform: translateX(-16%); } to { transform: translateX(26%); } }
+@keyframes fall { to { transform: translate(-4cqw, calc(100cqh + 20px)); } }
+
+/* ---------- 움직임 ----------
+   풍력발전기(--spin)와 구름(--drift)의 속도는 실제 풍속에 맞춰 selection.js가 정합니다. */
+.river { position: absolute; inset: 0; width: 100%; height: 100%; }
+.river path { stroke: #fff; stroke-width: .24; opacity: .55; stroke-dasharray: 1.600 6.400; animation: flow 5s linear infinite; }
+.river path:nth-child(3n + 1) { animation-duration: 6.500s; } .river path:nth-child(n + 4):nth-child(-n + 6) { stroke-dasharray: 2.600 5.400; animation-duration: 4.200s; }
+.car { position: absolute; left: 0; top: 0; width: 5.150cqw; height: 5.150cqw; margin: -2.600cqw 0 0 -2.600cqw; background: url("/images/cars.webp") 0 0 / 400% 100%; will-change: transform; }
+.turbine { position: absolute; overflow: visible; transform: translate(-50%, -50%) scaleY(.84); fill: #fff; stroke: #cfd9d6; stroke-width: 1; }
+.turbine > g { transform-origin: 0 0; animation: spin var(--spin, 5s) linear infinite; }
+.turbine:nth-child(2) > g { animation-delay: -1.300s; } .turbine:nth-child(3) > g { animation-delay: -2.100s; }
+.beacon { position: absolute; left: 50.260%; top: .1%; width: 1.100cqw; height: 1.100cqw; margin-left: -.550cqw; border-radius: 50%; background: #ff5a4c; box-shadow: 0 0 1.600cqw .5cqw rgba(255, 90, 76, .7); animation: blink 2.400s ease-in-out infinite; }
+.ping { position: absolute; left: 50.260%; top: 75.500%; width: 13cqw; height: 13cqw; margin: -6.500cqw 0 0 -6.500cqw; border-radius: 50%; border: 2px solid #fff; opacity: 0; animation: ping 3.600s ease-out infinite; }
+.birds { position: absolute; left: 0; top: 7%; width: 100%; height: 10%; opacity: 0; pointer-events: none; animation: fly 30s linear infinite; }
+.birds svg { position: absolute; width: 2.600%; stroke: #54705f; stroke-width: 3; animation: flap .55s ease-in-out infinite alternate; }
+.birds svg:nth-child(2) { left: 3.500%; top: 26%; animation-delay: -.2s; width: 2.200%; } .birds svg:nth-child(3) { left: -2.500%; top: 40%; animation-delay: -.35s; width: 2%; }
+.stage.night .birds, .stage[data-sky="rain"] .birds, .stage[data-sky="snow"] .birds, .stage[data-sky="thunder"] .birds, .stage[data-sky="fog"] .birds { display: none; }
+.flash { display: none; position: absolute; inset: 0; background: radial-gradient(circle at 45% 35%, rgba(255, 255, 255, .85), transparent 60%); opacity: 0; pointer-events: none; }
+.stage[data-sky="thunder"] .flash { display: block; animation: flash 7s linear infinite; }
+
+/* 마우스를 따라 층마다 조금씩 다르게 움직여 깊이감을 줍니다. */
+.world, .sky, .call, .leads { transition: translate .5s ease-out, opacity .6s; }
+.world { translate: calc(var(--mx, 0) * -4px) calc(var(--my, 0) * -3px); }
+.sky { translate: calc(var(--mx, 0) * 16px) calc(var(--my, 0) * 9px); }
+.call, .leads { translate: calc(var(--mx, 0) * 5px) calc(var(--my, 0) * 4px); }
+.call { animation: bob 5s ease-in-out infinite alternate; }
+.call-b { animation-delay: -1.200s; } .call-c { animation-delay: -2.600s; } .call-d { animation-delay: -3.400s; } .call-e { animation-delay: -4.100s; }
+
+/* 화면이 열릴 때와 값이 바뀔 때 */
+.view > *, .now > *, .side > * { animation: rise .55s cubic-bezier(.2, .8, .3, 1) backwards; }
+.now > :nth-child(2), .side > :nth-child(1) { animation-delay: .06s; } .now > :nth-child(3), .side > :nth-child(2) { animation-delay: .13s; }
+.now > :nth-child(4), .side > :nth-child(3) { animation-delay: .2s; } .now > :nth-child(5) { animation-delay: .27s; }
+.stage { animation: pop .8s cubic-bezier(.2, .9, .3, 1.1) backwards; }
+#homeView > .block:nth-child(2) { animation-delay: .25s; }
+.temp-chart .draw .chart-line { stroke-dasharray: 1; animation: draw 1.300s ease-out backwards; }
+.temp-chart .draw .chart-fill { animation: fade 1s .6s backwards; }
+.temp-chart .now-pulse { fill: #6fb184; stroke: none; transform-box: fill-box; transform-origin: center; animation: pulse 2.200s ease-out infinite; }
+.group img { transition: transform .35s cubic-bezier(.2, .9, .3, 1.4); } .group:hover img { transform: translateY(-9px) scale(1.06); }
+.weather-card:hover .wx, .hour:hover .wx { display: inline-block; animation: wiggle .6s ease-in-out; } .hour:hover .wx { display: block; }
+.bell.ring-now svg { animation: wiggle .7s ease-in-out 2; }
+.modal[open] { animation: pop .3s ease-out; } .modal[open]::backdrop { animation: fade .3s; }
+.primary-button:disabled { background: linear-gradient(90deg, var(--green-dark), #4d8a69, var(--green-dark)) 0 0 / 200% 100%; opacity: 1; animation: shimmer 1.400s linear infinite; }
+
+@keyframes flow { to { stroke-dashoffset: -8; } }
+@keyframes glow { from { opacity: .55; transform: scale(.94); } to { opacity: 1; transform: scale(1.08); } }
+@keyframes blink { 0%, 100% { opacity: .15; } 50% { opacity: 1; } }
+@keyframes ping { 0% { transform: scale(.55); opacity: 0; } 15% { opacity: .85; } 70%, 100% { transform: scale(1.500); opacity: 0; } }
+@keyframes fly { 0% { transform: translate(-6%, 60%); opacity: 0; } 5% { opacity: .75; } 45% { transform: translate(50%, -20%); } 85% { opacity: .75; } 92%, 100% { transform: translate(102%, 40%); opacity: 0; } }
+@keyframes flap { to { transform: scaleY(.25); } }
+@keyframes flash { 0%, 90%, 100% { opacity: 0; } 92% { opacity: .8; } 95% { opacity: .15; } }
+@keyframes bob { from { transform: translateY(-2px); } to { transform: translateY(3px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes pop { from { opacity: 0; transform: scale(.94); } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pulse { from { transform: scale(1); opacity: .6; } to { transform: scale(3); opacity: 0; } }
+@keyframes wiggle { 25% { transform: rotate(-13deg); } 75% { transform: rotate(13deg); } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* 화면 밖이면 잠시 멈추고, '움직임 끄기'를 누르면 모두 멈춥니다. */
+.stage.away *, .stage.away *::before { animation-play-state: paused !important; }
+.still *, .still *::before, .still *::backdrop { animation: none !important; transition: none !important; }
+.still .fall, .still .birds, .still .ping { display: none; } .still .beacon { opacity: .8; }
 
 /* ---------- 화면 크기별 ---------- */
 @media (max-width: 1320px) {
@@ -224,19 +295,15 @@ button.row:hover span, .news-card:hover strong { text-decoration: underline; tex
   body { padding: 0 0 76px; background-attachment: scroll; }
   .app { display: block; border: 0; border-radius: 0; padding: 14px 16px 24px; box-shadow: none; }
   .rail { position: fixed; z-index: 5; inset: auto 0 0; top: auto; height: 64px; min-height: 0; flex-direction: row; justify-content: space-around; padding: 0 10px env(safe-area-inset-bottom); border-radius: 18px 18px 0 0; background: rgba(255, 255, 255, .94); box-shadow: 0 -6px 24px rgba(31, 70, 52, .12); }
-  .rail-logo, .tabs { display: none; } .rail button { width: 46px; height: 44px; } .rail-refresh { margin: 0; }
+  .rail-logo, .tabs { display: none; } .rail button { width: 46px; height: 44px; } .rail-motion { margin: 0; }
   .topbar { grid-template-columns: 1fr; gap: 10px; } .title { justify-content: space-between; } .search { flex: 1; } .search input { font-size: 16px; }
   .dash { grid-template-columns: minmax(0, 1fr); gap: 16px; } .now { grid-row: 1; } .stage { grid-row: 2; }
   .stage { aspect-ratio: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 9px; padding-top: 82%; }
-  .scene { left: 0; top: 0; width: 100%; } .leads { display: none; } .call { position: static; }
+  .world { left: 0; top: 0; width: 100%; } .leads { display: none; } .call { position: static; }
   .call-e { grid-column: 1 / -1; } .sky-sun, .sky-moon { top: 0; } .sky.c1 { top: 10%; } .sky.c2 { top: 7%; } .fall { top: 19%; height: 32%; }
   .hourly { grid-template-columns: repeat(12, 66px); overflow-x: auto; padding-bottom: 6px; }
   .weather-grid { grid-template-columns: 1fr 1fr; gap: 10px; } .weather-card { padding: 13px; } .risk-summary { gap: 8px; } .risk-summary .card { padding: 12px; }
 }
 @media (max-width: 460px) {
   .group-grid { grid-template-columns: 1fr; } .group img { width: 150px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-  .fall { display: none; }
 }
