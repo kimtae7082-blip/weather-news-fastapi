@@ -10,7 +10,7 @@ const API = "/api";
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  regions: [], weather: [], events: [], news: [], created: [], air: [],
+  regions: [], weather: [], events: [], news: [], air: [], newsError: "", newsCheckedAt: "", newsRequest: 0, newsLoading: false, newsRegion: "",
   view: "home", regionId: "", group: "", search: "",
   forecast: null, usingModel: false, updatedAt: 0, chart: null,
   climateRequest: 0, refreshRequest: 0, forecastRequest: 0
@@ -173,8 +173,9 @@ async function refreshData() {
   try {
     if (!state.regions.length) await loadRegions();
     loadForecast();
-    const keys = { weather: "/weather/observations", events: "/weather/events", news: "/weather-news", air: "/air-quality" };
-    const names = { weather: "날씨", events: "기상 위험", news: "뉴스", air: "대기질" };
+    loadLiveNews();
+    const keys = { weather: "/weather/observations", events: "/weather/events", air: "/air-quality" };
+    const names = { weather: "날씨", events: "기상 위험", air: "대기질" };
     const results = await Promise.allSettled(Object.values(keys).map((path) => apiRequest(path)));
     if (requestId !== state.refreshRequest) return;
 
@@ -198,9 +199,6 @@ async function refreshData() {
         state.usingModel = true;
       } catch (error) { console.error("대체 날씨 조회 실패:", error); }
     }
-
-    // 방금 만든 기사가 아직 서버 목록에 없으면 함께 보여 줍니다.
-    state.news = state.created.filter((a) => !state.news.some((n) => String(n.id) === String(a.id))).concat(state.news);
 
     if (state.weather.length) state.updatedAt = Date.now();
     const messages = [...failures].map(([reason, list]) => `${list.join("·")}: ${reason}`);
@@ -576,17 +574,35 @@ function renderSideEvents() {
 }
 
 function sortedNews() {
-  const time = (a) => parseTime(a.created_at)?.getTime() || 0;
+  const time = (a) => parseTime(a.published_date)?.getTime() || 0;
   return [...state.news].sort((a, b) => time(b) - time(a));
+}
+
+// 기사 카드는 실제 출처 링크다. 외부 HTML은 삽입하지 않는다.
+function articleLink(article, className, ...children) {
+  const link = el("a", className, ...children);
+  try {
+    const url = new URL(article.url);
+    if (url.protocol === "https:") {
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+  } catch { /* 출처가 없으면 링크를 만들지 않는다. */ }
+  return link;
+}
+
+function newsStatus() {
+  if (state.newsLoading) return "최신 지역 뉴스를 검색하는 중입니다.";
+  if (state.newsError) return state.newsError;
+  return "최근 3일의 출처가 확인된 날씨 뉴스가 없습니다.";
 }
 
 function renderSideNews() {
   const rows = sortedNews().slice(0, 2).map((article) => {
-    const row = el("button", "row", thumb(article), el("span", "", article.news_title || "날씨 뉴스"));
-    row.addEventListener("click", () => openArticle(article));
-    return row;
+    return articleLink(article, "row", thumb(article), el("span", "", article.news_title, el("small", "fine", ` · ${article.source}`)));
   });
-  $("sidebarNews").replaceChildren(...(rows.length ? rows : [el("p", "empty-state", "아직 뉴스가 없습니다. 위의 ‘AI 뉴스 생성’을 누르면 선택한 지역의 뉴스를 만듭니다.")]));
+  $("sidebarNews").replaceChildren(...(rows.length ? rows : [el("p", "empty-state", newsStatus())]));
 }
 
 function renderGroups() {
@@ -647,20 +663,20 @@ function renderHourly() {
 
 function renderNews() {
   const word = state.search.toLowerCase();
-  const news = sortedNews().filter((a) => !word || `${nameOf(a)} ${a.news_title} ${a.news_content}`.toLowerCase().includes(word));
+  const news = sortedNews().filter((a) => !word || `${nameOf(a)} ${a.news_title} ${a.source}`.toLowerCase().includes(word));
   $("clearSearch").hidden = !word;
-  setText("newsNote", word ? `‘${state.search}’ 검색 결과 ${news.length}건` : "");
+  const status = state.newsLoading ? "검색 중" : state.newsError ? "검색 오류" : state.newsCheckedAt ? `검색 기준 ${formatTime(state.newsCheckedAt)} · 30분 재사용` : "";
+  setText("newsNote", [word ? `‘${state.search}’ 검색 결과 ${news.length}건` : "", status].filter(Boolean).join(" · "));
   if (!news.length) {
-    $("newsList").replaceChildren(el("p", "empty-state", word ? "검색한 내용과 맞는 뉴스가 없습니다." : "아직 만든 뉴스가 없습니다. 지역을 고르고 ‘AI 뉴스 생성’을 눌러 보세요."));
+    $("newsList").replaceChildren(el("p", "empty-state", !state.newsLoading && !state.newsError && word ? "검색한 내용과 맞는 뉴스가 없습니다." : newsStatus()));
     return;
   }
-  $("newsList").replaceChildren(...news.map((article) => {
-    const card = el("button", "card news-card", el("span", "tag blue", nameOf(article)), el("strong", "", article.news_title || "제목 없는 뉴스"),
-      el("p", "", String(article.news_content || "").replace(/^\[AI[^\]]*\]\s*/, "").replace(/\s+/g, " ").slice(0, 180)),
-      el("span", "fine", formatTime(article.created_at)));
-    card.addEventListener("click", () => openArticle(article));
-    return card;
-  }));
+  $("newsList").replaceChildren(...news.map((article) =>
+    articleLink(article, "card news-card", el("span", "tag blue", nameOf(article)),
+      el("strong", "", article.news_title),
+      el("p", "", article.source),
+      el("span", "fine", `검색상 발행일 ${article.published_date} · 기사 원문 열기 ↗`)
+    )));
 }
 
 function renderWeather() {
@@ -807,6 +823,7 @@ function selectRegion(id) {
   $("regionSelect").value = state.regionId;
   try { localStorage.setItem("region", state.regionId); } catch { /* 저장하지 못해도 동작에는 문제가 없습니다. */ }
   state.forecast = null;
+  loadLiveNews();
   renderAll();
   loadForecast();
   if (state.view === "climate") loadClimate();
@@ -844,27 +861,43 @@ function search(event) {
   if (word) $("newsSection").scrollIntoView();
 }
 
-async function generateNews() {
+async function loadLiveNews(manual = false) {
   const region = regionOf(state.regionId);
   if (!region) return;
+  const id = String(region.region_id);
+  if (state.newsLoading && state.newsRegion === id) return;
+  const requestId = ++state.newsRequest;
+  if (state.newsRegion !== id) {
+    state.news = [];
+    state.newsCheckedAt = "";
+  }
+  state.newsRegion = id;
+  state.newsLoading = true;
+  state.newsError = "";
   const button = $("generateNewsButton");
   button.disabled = true;
-  button.textContent = "뉴스 만드는 중…";
-  showError("");
-  showNotice("");
+  button.textContent = "뉴스 검색 중…";
+  renderSideNews();
+  renderNews();
   try {
-    const result = [].concat(await apiRequest(`/weather-news/generate/${region.region_id}`, { method: "POST" }));
-    const made = result.filter((a) => a.created_at).map((a) => ({ region_id: region.region_id, ...a }));
-    state.created = made.concat(state.created.filter((a) => !made.some((b) => String(b.id) === String(a.id))));
-    await refreshData();
-    showNotice(result[0]?.already_exists ? `${region.region_name} 뉴스는 이미 만들어져 있습니다. 최신 뉴스에서 확인하세요.` : `${region.region_name} 날씨 뉴스를 만들었습니다.`);
-    const article = made[0] || result[0];
-    if (article?.news_content) openArticle({ region_name: region.region_name, ...article });
+    const result = await apiRequest(`/live-news/${encodeURIComponent(id)}`);
+    if (requestId !== state.newsRequest) return;
+    state.news = Array.isArray(result.articles) ? result.articles : [];
+    state.newsCheckedAt = result.checked_at || "";
+    if (manual) showNotice(`${region.region_name} 뉴스 ${state.news.length}건 · 검색 기준 ${formatTime(state.newsCheckedAt)}`);
   } catch (error) {
-    showError(`뉴스를 만들지 못했습니다. ${error.message}`);
+    if (requestId !== state.newsRequest) return;
+    state.news = [];
+    state.newsCheckedAt = "";
+    state.newsError = `뉴스 검색 실패: ${error.message}`;
   } finally {
-    button.disabled = false;
-    button.textContent = "+ AI 뉴스 생성";
+    if (requestId === state.newsRequest) {
+      state.newsLoading = false;
+      button.disabled = false;
+      button.textContent = "최신 뉴스 새로고침";
+      renderSideNews();
+      renderNews();
+    }
   }
 }
 
@@ -930,7 +963,7 @@ function initialize() {
   $("chartSelect").addEventListener("change", loadClimate);
   $("refreshButton").addEventListener("click", refreshData);
   $("bellButton").addEventListener("click", () => switchView("events"));
-  $("generateNewsButton").addEventListener("click", generateNews);
+  $("generateNewsButton").addEventListener("click", () => loadLiveNews(true));
   $("analyzeWeatherButton").addEventListener("click", analyzeWeatherRisk);
   $("searchForm").addEventListener("submit", search);
   $("clearSearch").addEventListener("click", () => { state.search = ""; $("searchInput").value = ""; renderNews(); });

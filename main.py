@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from database.connection import query
 from services.regions import regions
-from services import weather, air, climate, news, cloud_mode
+from services import weather, air, climate, news, cloud_mode, live_news
 
 
 # ==============================================
@@ -194,6 +194,21 @@ async def climate_analysis(region_id: int):
 @app.get("/api/weather-news")
 def get_news():
     return ok(news.list_news())
+
+
+# ==============================================
+# 최신 언론사 기사 조회 (지역별, OpenAI 웹 검색)
+# ==============================================
+
+@app.get("/api/live-news/{region_id}")
+def get_live_news(region_id: int):
+    region = next((r for r in regions() if r["region_id"] == region_id), None)
+    if region is None:
+        raise HTTPException(status_code=404, detail="해당 지역을 찾을 수 없습니다.")
+    try:
+        return ok(live_news.latest(region))
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
 # ==============================================
