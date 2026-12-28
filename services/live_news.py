@@ -110,17 +110,33 @@ def search_region(region):
         "같은 줄에 꼭 넣으세요. 날짜가 확인되지 않으면 제외하세요. 제목이나 날짜, URL을 만들지 마세요. "
         "기사 본문이나 요약은 작성하지 마세요. 결과가 없으면 없음이라고 쓰세요."
     )
+    # 기존 모델별 옵션 호환성 차이를 줄이기 위해 최소 요청을 사용한다.
+    # 도메인 허용 목록은 여전히 cited_articles()에서 서버 측 검증한다.
+    prompt += " 검색 가능한 원문 언론사 도메인: " + ", ".join(PUBLISHERS) + ". 가능하면 한 번만 웹 검색하세요."
     try:
+        payload = {"model": model, "store": False, "input": prompt,
+                   "tools": [{"type": "web_search"}], "max_output_tokens": 2000}
         response = httpx.post(
             "https://api.openai.com/v1/responses",
-            headers={"Authorization": "Bearer " + key},
-            json={"model": model, "store": False, "input": prompt,
-                  "tools": [{"type": "web_search", "filters": {"allowed_domains": list(PUBLISHERS)}}],
-                  "tool_choice": "required", "max_tool_calls": 1, "max_output_tokens": 2000},
-            timeout=40,
-        )
+            headers={"Authorization": "Bearer " + key}, json=payload, timeout=40)
+        # 일부 기존 모델은 이전 검색 도구 이름만 지원한다. 400에만 한 번 재시도한다.
+        if response.status_code == 400:
+            payload = {**payload, "tools": [{"type": "web_search_preview"}]}
+            response = httpx.post(
+                "https://api.openai.com/v1/responses",
+                headers={"Authorization": "Bearer " + key}, json=payload, timeout=40)
         if response.status_code != 200:
-            raise ValueError(f"OpenAI 웹 검색 실패(HTTP {response.status_code}). API 권한·모델·사용량을 확인하세요.")
+            details = []
+            try:
+                error = response.json().get("error", {})
+                for field in ("code", "param", "type"):
+                    value = error.get(field)
+                    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", value):
+                        details.append(f"{field}={value}")
+            except (ValueError, TypeError, AttributeError):
+                pass
+            suffix = " · " + ", ".join(details) if details else ""
+            raise ValueError(f"OpenAI 웹 검색 실패(HTTP {response.status_code}{suffix}). API 권한·모델·사용량을 확인하세요.")
         return cited_articles(response.json(), region, today)
     except httpx.RequestError:
         raise ValueError("OpenAI 웹 검색 연결에 실패했습니다.") from None

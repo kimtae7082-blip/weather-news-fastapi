@@ -78,7 +78,28 @@ class LiveNewsTests(unittest.TestCase):
                 self.assertEqual(args[0], "https://api.openai.com/v1/responses")
                 self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-key")
                 self.assertEqual(kwargs["json"]["tools"][0]["type"], "web_search")
-                self.assertEqual(kwargs["json"]["max_tool_calls"], 1)
+                self.assertNotIn("max_tool_calls", kwargs["json"])
+                self.assertNotIn("filters", kwargs["json"]["tools"][0])
+
+    def test_legacy_web_search_retries_only_http_400(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}):
+            with patch.object(live_news.httpx, "post") as post:
+                from unittest.mock import Mock
+                bad, good = Mock(status_code=400), Mock(status_code=200)
+                good.json.return_value = result([])
+                post.side_effect = [bad, good]
+                self.assertEqual(live_news.search_region(REGION), [])
+                self.assertEqual(post.call_args_list[1].kwargs["json"]["tools"], [{"type": "web_search_preview"}])
+                self.assertEqual(post.call_count, 2)
+
+    def test_other_http_errors_are_not_retried(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}):
+            with patch.object(live_news.httpx, "post") as post:
+                post.return_value.status_code = 429
+                post.return_value.json.return_value = {"error": {"code": "rate_limit_exceeded"}}
+                with self.assertRaisesRegex(ValueError, "rate_limit_exceeded"):
+                    live_news.search_region(REGION)
+                self.assertEqual(post.call_count, 1)
 
 
 if __name__ == "__main__":
